@@ -13,7 +13,7 @@ function uploadService(platform, fail = false) {
     else assert.ok(part.value instanceof Blob);
     return { ok: !fail, status: fail ? 400 : 200, json: async () => fail ? { error: { message: 'Upload rejeitado' } } : { public_id: 'chat/audio', format: 'm4a', secure_url: 'https://example.com/photo.jpg' } };
   };
-  const source = ts.transpileModule(fs.readFileSync('src/services/upload.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const source = ts.transpileModule(fs.readFileSync(require('node:path').join(__dirname, '../../src/services/upload.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   const context = { exports: {}, Blob, FormData: Multipart, fetch, console: { log() {} }, require(name) {
     if (name === 'react-native') return { Platform: { OS: platform } };
     if (name === 'expo-file-system') return { File: NativeFile };
