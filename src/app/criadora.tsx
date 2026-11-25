@@ -357,7 +357,7 @@ export default function CriadoraScreen() {
               <View style={styles.payoutCard}>
                 <Text style={styles.payoutTitle}>Solicitar saque PIX</Text>
                 <Text style={styles.payoutText}>
-                  Os créditos ficam bloqueados enquanto o saque estiver em análise.
+                  Informe sua chave PIX. Os créditos ficam bloqueados durante a análise. Após a aprovação, a administração faz o PIX e registra o pagamento.
                 </Text>
 
                 <TextInput

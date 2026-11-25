@@ -3,6 +3,9 @@ import { api } from "./api";
 
 export type FeedFilters = {
   q?: string;
+  latitude?: number;
+  longitude?: number;
+  raioKm?: number;
   cidade?: string;
   estado?: string;
   genero?: string;

@@ -2,6 +2,8 @@
   "expo": {
     "name": "Desejo Proibido",
     "slug": "desejo-proibido-app",
+    "owner": "lucaspaiva00",
+    "extra": { "eas": { "projectId": "645eb79a-2746-49a2-b0da-b342bfbfd7bc" } },
     "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -23,7 +25,7 @@
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize",
       "package": "com.desejoproibido.app",
-      "versionCode": 8
+      "versionCode": 9
     },
     "web": {
       "output": "static",

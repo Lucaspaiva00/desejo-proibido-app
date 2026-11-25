@@ -243,9 +243,12 @@ export default function Perfil() {
             pressed && styles.pressed,
           ]}
         >
-          <View style={styles.creditDiamond}>
-            <View style={styles.creditDiamondInner} />
-          </View>
+          <SymbolView
+            name={{ ios: "diamond.fill", android: "diamond", web: "diamond" } as any}
+            size={24}
+            tintColor="#EBCB78"
+            style={{ width: 24, height: 24 }}
+          />
 
           <Text style={styles.creditValue}>
             {dpNumber(saldoCreditos)} créditos
@@ -679,21 +682,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 18,
     marginTop: 23,
-  },
-  creditDiamond: {
-    width: 20,
-    height: 20,
-    borderWidth: 2,
-    borderColor: "#F0C866",
-    transform: [{ rotate: "45deg" }],
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: 19,
-  },
-  creditDiamondInner: {
-    width: 8,
-    height: 8,
-    backgroundColor: "#15100A",
   },
   creditValue: {
     flex: 1,

@@ -1,3 +1,4 @@
+import * as Location from "expo-location";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SymbolView } from "expo-symbols";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -9,6 +10,7 @@ import {
   ImageBackground,
   Modal,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -36,6 +38,10 @@ type SortFilter = "recent" | "boost" | "random";
 
 type FeedFilterState = {
   q?: string;
+  destino?: string;
+  latitude?: number;
+  longitude?: number;
+  raioKm?: number;
   cidade?: string;
   estado?: string;
   genero: GenderFilter;
@@ -162,6 +168,9 @@ export default function Feed() {
     ordenarPor: "recent",
   });
   const [filtrosDraft, setFiltrosDraft] = useState<FeedFilterState>(filtros);
+  const [destinoBusca, setDestinoBusca] = useState("");
+  const [localizandoDestino, setLocalizandoDestino] = useState(false);
+  const [destinos, setDestinos] = useState<Location.LocationGeocodedLocation[]>([]);
   const [erroFiltros, setErroFiltros] = useState("");
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
 
@@ -241,14 +250,17 @@ export default function Feed() {
       somenteComFoto: estado.somenteComFoto,
       somenteVerificados: estado.somenteVerificados,
       q: estado.q?.trim() || undefined,
-      ...(estado.local === "cidade" && perfilBase?.cidade
+      latitude: estado.latitude,
+      longitude: estado.longitude,
+      raioKm: estado.latitude == null ? undefined : estado.raioKm ?? 50,
+      ...(estado.latitude == null && estado.local === "cidade" && perfilBase?.cidade
         ? { cidade: perfilBase.cidade, estado: perfilBase?.estado || "" }
         : {}),
-      ...(estado.local === "estado" && perfilBase?.estado
+      ...(estado.latitude == null && estado.local === "estado" && perfilBase?.estado
         ? { estado: perfilBase.estado }
         : {}),
-      ...(estado.cidade?.trim() ? { cidade: estado.cidade.trim() } : {}),
-      ...(estado.estado?.trim() ? { estado: estado.estado.trim().toUpperCase() } : {}),
+      ...(estado.latitude == null && estado.cidade?.trim() ? { cidade: estado.cidade.trim() } : {}),
+      ...(estado.latitude == null && estado.estado?.trim() ? { estado: estado.estado.trim().toUpperCase() } : {}),
     };
   }
 
@@ -471,8 +483,28 @@ export default function Feed() {
     await carregar(next, meuPerfil, novoModo);
   }
 
+  async function buscarDestino() {
+    if (!destinoBusca.trim() || localizandoDestino) return;
+    setLocalizandoDestino(true);
+    setErroFiltros("");
+    try {
+      if (Platform.OS === "android") {
+        const permission = await Location.requestForegroundPermissionsAsync();
+        if (!permission.granted) throw new Error("Permissão de localização necessária.");
+      }
+      const locais = await Location.geocodeAsync(destinoBusca.trim());
+      setDestinos(locais);
+      if (!locais.length) setErroFiltros("Destino não encontrado. Informe cidade e país.");
+    } catch {
+      setErroFiltros("A busca de destinos depende do serviço de localização do aparelho. Use o campo Cidade para buscar pelo nome.");
+    } finally {
+      setLocalizandoDestino(false);
+    }
+  }
+
   function abrirFiltros() {
     setErroFiltros("");
+    setDestinos([]);
     setFiltrosDraft({ ...filtros });
     setFiltrosAbertos(true);
   }
@@ -537,7 +569,7 @@ export default function Feed() {
     let count = 0;
     if (filtros.genero !== padrao.genero) count += 1;
     if (filtros.idadeMin !== padrao.idadeMin || filtros.idadeMax !== padrao.idadeMax) count += 1;
-    if (filtros.local !== padrao.local || filtros.cidade || filtros.estado) count += 1;
+    if (filtros.local !== padrao.local || filtros.cidade || filtros.estado || filtros.latitude != null) count += 1;
     if (filtros.q?.trim()) count += 1;
     if (filtros.somenteComFoto) count += 1;
     if (filtros.somenteVerificados) count += 1;
@@ -733,6 +765,28 @@ export default function Feed() {
                   />
                 </View>
               ))}
+              {Platform.OS !== "web" ? <>
+              <Text style={styles.filterGroupLabel}>BUSCAR EM OUTRO DESTINO</Text>
+              <TextInput accessibilityLabel="Cidade e país do destino" placeholder="Ex.: Zurique, Suíça" placeholderTextColor="#999" style={styles.filterInput} value={destinoBusca} onChangeText={setDestinoBusca} />
+              <Pressable accessibilityRole="button" disabled={localizandoDestino || !destinoBusca.trim()} onPress={buscarDestino} style={styles.optionChip}>
+                <Text style={styles.optionChipText}>{localizandoDestino ? "Buscando..." : "Buscar destino"}</Text>
+              </Pressable>
+              {destinos.map((destino, index) => (
+                <Pressable key={`${destino.latitude},${destino.longitude}`} accessibilityRole="button" style={styles.optionChip} onPress={() => {
+                  setFiltrosDraft((old) => ({ ...old, destino: destinoBusca.trim(), latitude: destino.latitude, longitude: destino.longitude, raioKm: old.raioKm ?? 50, local: "qualquer", cidade: "", estado: "" }));
+                  setDestinos([]);
+                }}>
+                  <Text style={styles.optionChipText}>{destinoBusca} · opção {index + 1} ({destino.latitude.toFixed(2)}, {destino.longitude.toFixed(2)})</Text>
+                </Pressable>
+              ))}
+              {filtrosDraft.latitude != null ? <View>
+                <Text style={styles.filterGroupLabel}>Destino selecionado · {filtrosDraft.destino}</Text>
+                <View style={styles.optionRow}>
+                  {[2, 10, 50, 100, 500].map((raioKm) => <Pressable key={raioKm} accessibilityRole="button" style={[styles.optionChip, filtrosDraft.raioKm === raioKm && styles.optionChipActive]} onPress={() => setFiltrosDraft((old) => ({ ...old, raioKm }))}><Text style={styles.optionChipText}>{raioKm} km</Text></Pressable>)}
+                </View>
+                <Pressable accessibilityRole="button" style={styles.optionChip} onPress={() => setFiltrosDraft((old) => ({ ...old, destino: undefined, latitude: undefined, longitude: undefined, raioKm: undefined }))}><Text style={styles.optionChipText}>Remover destino</Text></Pressable>
+              </View> : null}
+              </> : null}
               <Text style={styles.filterGroupLabel}>MODO</Text>
               <View style={styles.optionRow}>
                 {(["Descobrir", "Online", "Perto de você", "Novos"] as const).map((item) => (
@@ -759,7 +813,7 @@ export default function Feed() {
                 ].map(([value, label]) => (
                   <Pressable
                     key={value}
-                    onPress={() => setFiltrosDraft((old) => ({ ...old, local: value as LocationFilter, cidade: "", estado: "" }))}
+                    onPress={() => setFiltrosDraft((old) => ({ ...old, local: value as LocationFilter, cidade: "", estado: "", destino: undefined, latitude: undefined, longitude: undefined, raioKm: undefined }))}
                     style={[styles.optionChip, filtrosDraft.local === value && styles.optionChipActive]}
                   >
                     <Text style={[styles.optionChipText, filtrosDraft.local === value && styles.optionChipTextActive]}>{label}</Text>

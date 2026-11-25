@@ -12,6 +12,7 @@ import { router, useFocusEffect, useLocalSearchParams, useNavigation } from "exp
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   FlatList,
   Image,
@@ -41,6 +42,7 @@ import {
   enviarMensagemTexto,
   liberarConversa,
   listarConversas,
+  marcarMensagensLidas,
   statusConversa,
 } from "../services/chat";
 import { enviarPresente, listarPresentes } from "../services/presentes";
@@ -80,7 +82,7 @@ export default function Chat() {
   const envioCreditosOcupado = useRef(false);
   const [gravando, setGravando] = useState(false);
   const [enviandoAudio, setEnviandoAudio] = useState(false);
-  const [dialogo, setDialogo] = useState<"opcoes" | "creditos" | "atalhos" | null>(null);
+  const [dialogo, setDialogo] = useState<"opcoes" | "creditos" | "atalhos" | "presentes" | null>(null);
   const [quantidadeCreditos, setQuantidadeCreditos] = useState("");
   const [transferindoCreditos, setTransferindoCreditos] = useState(false);
 
@@ -149,6 +151,7 @@ export default function Chat() {
     if (!conversaIdParam) return;
 
     const interval = setInterval(() => {
+      if (!conversaEmFoco.current || AppState.currentState !== "active") return;
       carregarMensagens(conversaIdParam, true);
       carregarStatus(conversaIdParam);
     }, 2500);
@@ -218,7 +221,12 @@ export default function Chat() {
     try {
       const data = await buscarMensagens(conversaId);
       const novas = Array.isArray(data?.mensagens) ? data.mensagens : [];
+      if (!conversaEmFoco.current || AppState.currentState !== "active" || (Platform.OS === "web" && globalThis.document?.visibilityState === "hidden")) return;
       setMensagens(novas);
+      const recebidas = novas.filter((m: any) => String(m.autorId) !== String(meuId) && !m.lidaEm).map((m: any) => m.id);
+      if (meuId && recebidas.length) {
+        await marcarMensagensLidas(conversaId, recebidas).catch((error) => console.log("Erro ao confirmar leitura", error?.response?.status));
+      }
 
     } catch (error) {
       if (!silent) console.log("Erro ao carregar mensagens:", error);
@@ -618,23 +626,12 @@ export default function Chat() {
 
         <View style={styles.headerActions}>
           <Pressable
-            onPress={() =>
-              Alert.alert(
-                "Chamada de áudio",
-                "Chamadas de áudio ainda não estão disponíveis nesta versão."
-              )
-            }
-            style={({ pressed }) => [
-              styles.headerRound,
-              pressed && styles.pressed,
-            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Enviar presente"
+            onPress={() => setDialogo("presentes")}
+            style={styles.headerRound}
           >
-            <SymbolView
-              name={{ ios: "phone.fill", android: "call", web: "call" } as any}
-              size={23}
-              tintColor={GOLD}
-              style={styles.headerRoundIcon}
-            />
+            <SymbolView name={{ ios: "gift.fill", android: "redeem", web: "redeem" } as any} size={22} tintColor={GOLD} style={styles.actionIcon} />
           </Pressable>
 
           <Pressable
@@ -702,7 +699,7 @@ export default function Chat() {
                 ) : null}
                 <View style={styles.mediaMetaRow}>
                   <Text style={styles.messageTime}>{time}</Text>
-                  {minha ? <Text style={styles.checks}>✓✓</Text> : null}
+                  {minha ? <Text accessibilityLabel={item.lidaEm ? "Lida" : "Enviada"} style={[styles.checks, item.lidaEm && styles.checksRead]}>✓✓</Text> : null}
                 </View>
               </View>
             );
@@ -720,7 +717,10 @@ export default function Chat() {
                 ) : (
                   <Text style={styles.bubbleText}>Áudio indisponível</Text>
                 )}
-                <Text style={styles.messageTime}>{time}</Text>
+                <View style={styles.bubbleMeta}>
+                  <Text style={styles.messageTime}>{time}</Text>
+                  {minha ? <Text accessibilityLabel={item.lidaEm ? "Lida" : "Enviada"} style={[styles.checks, item.lidaEm && styles.checksRead]}>✓✓</Text> : null}
+                </View>
               </View>
             );
           }
@@ -773,7 +773,7 @@ export default function Chat() {
 
                 <View style={styles.photoTime}>
                   <Text style={styles.messageTime}>{time}</Text>
-                  {minha ? <Text style={styles.checks}>✓✓</Text> : null}
+                  {minha ? <Text accessibilityLabel={item.lidaEm ? "Lida" : "Enviada"} style={[styles.checks, item.lidaEm && styles.checksRead]}>✓✓</Text> : null}
                 </View>
               </Pressable>
             );
@@ -801,7 +801,7 @@ export default function Chat() {
 
               <View style={styles.bubbleMeta}>
                 <Text style={styles.messageTime}>{time}</Text>
-                {minha ? <Text style={styles.checks}>✓✓</Text> : null}
+                {minha ? <Text accessibilityLabel={item.lidaEm ? "Lida" : "Enviada"} style={[styles.checks, item.lidaEm && styles.checksRead]}>✓✓</Text> : null}
               </View>
             </Pressable>
           );
@@ -843,11 +843,92 @@ export default function Chat() {
       ) : null}
 
       <View style={styles.chatControls}>
-          {presentes.length > 0 ? <View style={styles.composerPanel}>
+        <View style={styles.composer}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Anexos"
+            accessibilityState={{ expanded: dialogo === "atalhos" }}
+            onPress={() => setDialogo("atalhos")}
+            style={[styles.composerButton, styles.shortcutButton]}
+          >
+            <SymbolView name={{ ios: "plus", android: "add", web: "add" } as any} size={22} tintColor={GOLD} style={styles.actionIcon} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Enviar presente"
+            onPress={() => setDialogo("presentes")}
+            style={[styles.composerButton, styles.shortcutButton]}
+          >
+            <SymbolView name={{ ios: "gift.fill", android: "redeem", web: "redeem" } as any} size={22} tintColor={GOLD} style={styles.actionIcon} />
+          </Pressable>
+          <View style={styles.inputWrap}>
+            <TextInput
+              value={texto}
+              onChangeText={setTexto}
+              editable={chatLiberado}
+              placeholder={
+                editandoId ? "Editando mensagem..." : "Digite uma mensagem..."
+              }
+              placeholderTextColor="#77716D"
+              style={styles.input}
+              submitBehavior="submit"
+              returnKeyType="send"
+              onSubmitEditing={() => { if (!gravando && !enviandoAudio) void enviar(); }}
+            />
+          </View>
+
+          {gravando || enviandoAudio || !texto.trim() ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gravando ? "Parar e enviar áudio" : "Gravar áudio"}
+              disabled={!chatLiberado || enviandoAudio}
+              onPress={alternarAudio}
+              style={[styles.composerButton, styles.audioButton, gravando && styles.sendButton, (!chatLiberado || enviandoAudio) && styles.disabled]}
+            >
+              <SymbolView
+                name={(gravando
+                  ? { ios: "stop.fill", android: "stop", web: "stop" }
+                  : { ios: "mic.fill", android: "mic", web: "mic" }) as any}
+                size={23}
+                tintColor="#FFF"
+                style={styles.actionIcon}
+              />
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Enviar mensagem"
+              disabled={!chatLiberado || enviando || !texto.trim()}
+              onPress={enviar}
+              style={({ pressed }) => [
+                styles.composerButton,
+                styles.sendButton,
+                (!chatLiberado || enviando || !texto.trim()) &&
+                  styles.sendButtonDisabled,
+                pressed && styles.pressed,
+              ]}
+            >
+              <SymbolView
+                name={{ ios: "paperplane.fill", android: "send", web: "send" } as any}
+                size={23}
+                tintColor="#FFF"
+                style={styles.actionIcon}
+              />
+            </Pressable>
+          )}
+        </View>
+      </View>
+
+      <Modal visible={dialogo !== null} transparent animationType="fade"
+        onRequestClose={() => { if (!transferindoCreditos) setDialogo(null); }}>
+        <KeyboardAvoidingView style={styles.dialogBackdrop} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          {dialogo === "presentes" ? <View style={styles.dialog}>
+            <Text style={styles.bubbleText}>Enviar presente</Text>
+          {presentes.length > 0 ? <View style={styles.giftCatalog}>
             <View style={styles.giftsStrip}>
               <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
+                style={{ maxHeight: 320 }}
+                showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={styles.giftsContent}
               >
@@ -893,84 +974,8 @@ export default function Chat() {
               </ScrollView>
             </View>
           </View> : null}
-        <View style={styles.composer}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Anexos"
-            accessibilityState={{ expanded: dialogo === "atalhos" }}
-            onPress={() => setDialogo("atalhos")}
-            style={[styles.composerButton, styles.shortcutButton]}
-          >
-            <SymbolView name={{ ios: "plus", android: "add", web: "add" } as any} size={22} tintColor={GOLD} />
-          </Pressable>
-          <View style={styles.inputWrap}>
-            <SymbolView
-              name={{ ios: "face.smiling", android: "sentiment_satisfied", web: "sentiment_satisfied" } as any}
-              size={23}
-              tintColor="#9C9794"
-              style={styles.smileIcon}
-            />
-            <TextInput
-              value={texto}
-              onChangeText={setTexto}
-              editable={chatLiberado}
-              placeholder={
-                editandoId ? "Editando mensagem..." : "Digite uma mensagem..."
-              }
-              placeholderTextColor="#77716D"
-              style={styles.input}
-              submitBehavior="submit"
-              returnKeyType="send"
-              onSubmitEditing={() => { if (!gravando && !enviandoAudio) void enviar(); }}
-            />
-          </View>
-
-          {gravando || enviandoAudio || !texto.trim() ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gravando ? "Parar e enviar áudio" : "Gravar áudio"}
-              disabled={!chatLiberado || enviandoAudio}
-              onPress={alternarAudio}
-              style={[styles.composerButton, styles.audioButton, gravando && styles.sendButton, (!chatLiberado || enviandoAudio) && styles.disabled]}
-            >
-              <SymbolView
-                name={(gravando
-                  ? { ios: "stop.fill", android: "stop", web: "stop" }
-                  : { ios: "mic.fill", android: "mic", web: "mic" }) as any}
-                size={23}
-                tintColor="#FFF"
-                style={styles.sendIcon}
-              />
-            </Pressable>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Enviar mensagem"
-              disabled={!chatLiberado || enviando || !texto.trim()}
-              onPress={enviar}
-              style={({ pressed }) => [
-                styles.composerButton,
-                styles.sendButton,
-                (!chatLiberado || enviando || !texto.trim()) &&
-                  styles.sendButtonDisabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <SymbolView
-                name={{ ios: "paperplane.fill", android: "send", web: "send" } as any}
-                size={23}
-                tintColor="#FFF"
-                style={styles.sendIcon}
-              />
-            </Pressable>
-          )}
-        </View>
-      </View>
-
-      <Modal visible={dialogo !== null} transparent animationType="fade"
-        onRequestClose={() => { if (!transferindoCreditos) setDialogo(null); }}>
-        <KeyboardAvoidingView style={styles.dialogBackdrop} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          {dialogo === "atalhos" ? <View style={styles.dialog}>
+            <Pressable accessibilityRole="button" onPress={() => setDialogo(null)}><Text style={styles.bubbleText}>Fechar</Text></Pressable>
+          </View> : dialogo === "atalhos" ? <View style={styles.dialog}>
             <Text style={styles.bubbleText}>Mais ações</Text>
             <View style={styles.shortcutsGrid}>
               <Tool
@@ -1408,8 +1413,9 @@ const styles = StyleSheet.create({
     color: "#B69CA1",
     fontSize: 8.5,
   },
+  checksRead: { color: "#53C5F5" },
   checks: {
-    color: "#E93B59",
+    color: "#A7A0A0",
     fontSize: 10,
     fontWeight: "900",
   },
@@ -1556,11 +1562,6 @@ const styles = StyleSheet.create({
   },
 
   chatControls: { flexShrink: 0 },
-  composerPanel: {
-    backgroundColor: "#030303",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
 
   giftsStrip: {
     backgroundColor: "#030303",
@@ -1647,11 +1648,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 8,
   },
-  smileIcon: {
-    width: 24,
-    height: 24,
-    marginRight: 7,
-  },
   input: {
     flex: 1,
     minWidth: 0,
@@ -1659,9 +1655,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
     paddingVertical: 0,
   },
+  actionIcon: { width: 24, height: 24 },
+  giftCatalog: { paddingVertical: 8 },
   composerButton: {
     width: 42,
     height: 42,
+    flexShrink: 0,
     borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
@@ -1679,10 +1678,6 @@ const styles = StyleSheet.create({
   },
   sendButtonDisabled: {
     opacity: 0.40,
-  },
-  sendIcon: {
-    width: 27,
-    height: 27,
   },
 
   disabled: {
