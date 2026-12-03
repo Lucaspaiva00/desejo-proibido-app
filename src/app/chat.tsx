@@ -7,6 +7,7 @@ import {
   useAudioRecorder,
   useAudioRecorderState,
 } from "expo-audio";
+import { GiftPicker } from "../components/GiftPicker";
 import { File } from "expo-file-system";
 import { createHoldAudio, formatRecordingTime } from "../services/hold-audio";
 import * as ImagePicker from "expo-image-picker";
@@ -20,6 +21,7 @@ import {
   FlatList,
   Image,
   KeyboardAvoidingView,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -125,6 +127,15 @@ export default function Chat() {
   const [texto, setTexto] = useState("");
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [presentes, setPresentes] = useState<any[]>([]);
+  const [carregandoPresentes, setCarregandoPresentes] = useState(false);
+  const [erroPresentes, setErroPresentes] = useState("");
+  useEffect(() => { if (dialogo === "presentes") Keyboard.dismiss(); }, [dialogo]);
+  async function carregarCatalogoPresentes() {
+    setCarregandoPresentes(true); setErroPresentes("");
+    try { const itens = await listarPresentes(); setPresentes(Array.isArray(itens) ? itens : []); return itens; }
+    catch { setErroPresentes("Não foi possível carregar os presentes."); return []; }
+    finally { setCarregandoPresentes(false); }
+  }
   const [chatLiberado, setChatLiberado] = useState(false);
   const [saldoCreditos, setSaldoCreditos] = useState(0);
   const navigation = useNavigation();
@@ -209,7 +220,7 @@ export default function Chat() {
       const [usuario, lista, listaPresentes] = await Promise.all([
         buscarUsuarioLogado(),
         listarConversas(),
-        listarPresentes().catch(() => []),
+        carregarCatalogoPresentes(),
       ]);
 
       usuarioAtualId.current = String(usuario?.id || "");
@@ -385,20 +396,12 @@ export default function Chat() {
   async function enviarPresenteChat(presenteId: string) {
     try {
       setPresenteEmEnvio(presenteId);
-      await enviarPresente(conversaIdParam, presenteId);
-
-      await Promise.all([
-        carregarMensagens(conversaIdParam),
-        carregarStatus(conversaIdParam),
-      ]);
-    } catch (error: any) {
-      Alert.alert(
-        "Erro",
-        error?.response?.data?.erro || "Não foi possível enviar o presente."
-      );
-    } finally {
-      setPresenteEmEnvio(null);
-    }
+      const result = await enviarPresente(conversaIdParam, presenteId);
+      if (typeof result?.saldoCreditos === "number") setSaldoCreditos(result.saldoCreditos);
+      await Promise.all([carregarMensagens(conversaIdParam), carregarStatus(conversaIdParam)]);
+      setDialogo(null);
+    } catch (error) { await carregarStatus(conversaIdParam); throw error; }
+    finally { setPresenteEmEnvio(null); }
   }
 
   async function enviarCreditos() {
@@ -972,62 +975,15 @@ export default function Chat() {
       </View>
 
       <Modal visible={dialogo !== null} transparent animationType="fade"
-        onRequestClose={() => { if (!transferindoCreditos) setDialogo(null); }}>
+        onRequestClose={() => { if (!transferindoCreditos && !presenteEmEnvio) setDialogo(null); }}>
         <KeyboardAvoidingView style={styles.dialogBackdrop} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          {dialogo === "presentes" ? <View style={styles.dialog}>
-            <Text style={styles.bubbleText}>Enviar presente</Text>
-          {presentes.length > 0 ? <View style={styles.giftCatalog}>
-            <View style={styles.giftsStrip}>
-              <ScrollView
-                style={{ maxHeight: 320 }}
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.giftsContent}
-              >
-                {presentes.map((item: any) => {
-                  const imageUrl = absoluteAsset(item.imagemUrl);
-                  const enviandoEste = presenteEmEnvio === String(item.id);
-
-                  return (
-                    <Pressable
-                      key={String(item.id)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${item.nome || "Presente"}, ${Number(item.custoCreditos || 0)} créditos`}
-                      disabled={!chatLiberado || !!presenteEmEnvio}
-                      onPress={() => enviarPresenteChat(String(item.id))}
-                      style={[
-                        styles.giftItem,
-                        (!chatLiberado || enviandoEste) && styles.disabled,
-                      ]}
-                    >
-                      <View style={styles.giftImageFrame}>
-                        {imageUrl ? (
-                          <Image
-                            source={{ uri: imageUrl }}
-                            resizeMode="contain"
-                            style={styles.giftImage}
-                          />
-                        ) : null}
-                      </View>
-                      <View style={styles.giftCostRow}>
-                        <SymbolView
-                          name={{ ios: "diamond.fill", android: "diamond", web: "diamond" } as any}
-                          size={12}
-                          tintColor={GOLD}
-                          style={styles.giftDiamond}
-                        />
-                        <Text style={styles.giftCost}>
-                          {Number(item.custoCreditos || 0)}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          </View> : null}
-            <Pressable accessibilityRole="button" onPress={() => setDialogo(null)}><Text style={styles.bubbleText}>Fechar</Text></Pressable>
-          </View> : dialogo === "atalhos" ? <View style={styles.dialog}>
+          {dialogo === "presentes" ? <GiftPicker
+            gifts={presentes.map((item) => ({ ...item, imagemUrl: absoluteAsset(item.imagemUrl) }))}
+            balance={saldoCreditos} enabled={chatLiberado} busy={!!presenteEmEnvio}
+            loading={carregandoPresentes} loadError={erroPresentes}
+            onClose={() => setDialogo(null)} onRetry={() => { void carregarCatalogoPresentes(); }}
+            onSend={enviarPresenteChat}
+          /> : dialogo === "atalhos" ? <View style={styles.dialog}>
             <Text style={styles.bubbleText}>Mais ações</Text>
             <View style={styles.shortcutsGrid}>
               <Tool
@@ -1619,48 +1575,6 @@ const styles = StyleSheet.create({
 
   chatControls: { flexShrink: 0 },
 
-  giftsStrip: {
-    backgroundColor: "#030303",
-  },
-  giftsContent: {
-    paddingHorizontal: 9,
-    paddingVertical: 8,
-    gap: 7,
-  },
-  giftItem: {
-    width: 71,
-    alignItems: "center",
-  },
-  giftImageFrame: {
-    width: 65,
-    height: 65,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(232,190,90,0.48)",
-    backgroundColor: "#100C08",
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  giftImage: {
-    width: 58,
-    height: 58,
-  },
-  giftCostRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 4,
-    gap: 2,
-  },
-  giftDiamond: {
-    width: 12,
-    height: 12,
-  },
-  giftCost: {
-    color: "#F2C961",
-    fontSize: 9.5,
-    fontWeight: "900",
-  },
 
   shortcutsGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-around", gap: 8 },
   tool: {
@@ -1712,7 +1626,6 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
   },
   actionIcon: { width: 24, height: 24 },
-  giftCatalog: { paddingVertical: 8 },
   composerButton: {
     width: 42,
     height: 42,
