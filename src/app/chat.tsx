@@ -78,6 +78,24 @@ export default function Chat() {
   const gravador = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const gravadorOcupado = useRef(false);
   const conversaEmFoco = useRef(false);
+  const usuarioAtualId = useRef("");
+  const conversaAtualId = useRef(conversaIdParam);
+  conversaAtualId.current = conversaIdParam;
+  const ultimaConsulta = useRef(0);
+  const consultaEmAndamento = useRef("");
+  const mensagensVisiveis = useRef<any[]>([]);
+  const [erroMensagens, setErroMensagens] = useState("");
+  async function confirmarVisiveis() {
+    const id = conversaAtualId.current;
+    if (!usuarioAtualId.current || !conversaEmFoco.current || AppState.currentState !== "active" || (Platform.OS === "web" && document.hidden)) return;
+    const ids = mensagensVisiveis.current.filter((m) => m.conversaId === id && String(m.autorId) !== usuarioAtualId.current && !m.lidaEm).map((m) => m.id);
+    if (ids.length) await marcarMensagensLidas(id, ids).catch(() => {});
+  }
+  const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
+    mensagensVisiveis.current = viewableItems.map((entry: any) => entry.item);
+    confirmarVisiveis();
+  }).current;
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60, minimumViewTime: 500 }).current;
   const gravacaoAtiva = useRef(false);
   const envioCreditosOcupado = useRef(false);
   const [gravando, setGravando] = useState(false);
@@ -144,6 +162,8 @@ export default function Chat() {
   const [presenteEmEnvio, setPresenteEmEnvio] = useState<string | null>(null);
 
   useEffect(() => {
+    setMensagens([]);
+    mensagensVisiveis.current = [];
     iniciar();
   }, [conversaIdParam]);
 
@@ -156,8 +176,21 @@ export default function Chat() {
       carregarStatus(conversaIdParam);
     }, 2500);
 
-    return () => clearInterval(interval);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active" && conversaEmFoco.current) {
+        carregarMensagens(conversaIdParam, true);
+        carregarStatus(conversaIdParam);
+      }
+    });
+    return () => { clearInterval(interval); subscription.remove(); };
   }, [conversaIdParam]);
+
+  useFocusEffect(useCallback(() => {
+    if (usuarioAtualId.current && conversaIdParam) {
+      carregarMensagens(conversaIdParam, true);
+      carregarStatus(conversaIdParam);
+    }
+  }, [conversaIdParam]));
 
   async function authHeader() {
     const token = await obterToken();
@@ -176,10 +209,11 @@ export default function Chat() {
       const [usuario, lista, listaPresentes] = await Promise.all([
         buscarUsuarioLogado(),
         listarConversas(),
-        listarPresentes(),
+        listarPresentes().catch(() => []),
       ]);
 
-      setMeuId(usuario?.id || "");
+      usuarioAtualId.current = String(usuario?.id || "");
+      setMeuId(usuarioAtualId.current);
       setPresentes(Array.isArray(listaPresentes) ? listaPresentes : []);
 
       const conversa = (lista || []).find(
@@ -218,24 +252,28 @@ export default function Chat() {
   }
 
   async function carregarMensagens(conversaId: string, silent = false) {
+    if (consultaEmAndamento.current === conversaId) return;
+    consultaEmAndamento.current = conversaId;
+    const consulta = ++ultimaConsulta.current;
     try {
       const data = await buscarMensagens(conversaId);
       const novas = Array.isArray(data?.mensagens) ? data.mensagens : [];
-      if (!conversaEmFoco.current || AppState.currentState !== "active" || (Platform.OS === "web" && globalThis.document?.visibilityState === "hidden")) return;
+      if (consulta !== ultimaConsulta.current || conversaId !== conversaAtualId.current || !conversaEmFoco.current || AppState.currentState !== "active" || (Platform.OS === "web" && document.hidden)) return;
       setMensagens(novas);
-      const recebidas = novas.filter((m: any) => String(m.autorId) !== String(meuId) && !m.lidaEm).map((m: any) => m.id);
-      if (meuId && recebidas.length) {
-        await marcarMensagensLidas(conversaId, recebidas).catch((error) => console.log("Erro ao confirmar leitura", error?.response?.status));
-      }
+      setErroMensagens("");
+      await confirmarVisiveis();
 
     } catch (error) {
-      if (!silent) console.log("Erro ao carregar mensagens:", error);
+      if (consulta === ultimaConsulta.current && conversaId === conversaAtualId.current) setErroMensagens("Não foi possível atualizar as mensagens. Tentaremos novamente.");
+    } finally {
+      if (consulta === ultimaConsulta.current) consultaEmAndamento.current = "";
     }
   }
 
   async function carregarStatus(conversaId: string) {
     try {
       const data = await statusConversa(conversaId);
+      if (conversaId !== conversaAtualId.current) return;
       setChatLiberado(!!data.chatLiberado);
       setSaldoCreditos(Number(data.saldoCreditos || 0));
       setCustoCreditos(Number(data.custoCreditos || 10));
@@ -668,7 +706,10 @@ export default function Chat() {
         </View>
       </View>
 
+      {erroMensagens ? <Text accessibilityRole="alert" style={{ color: GOLD, padding: 8 }}>{erroMensagens}</Text> : null}
       <FlatList
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
         inverted
         style={styles.messageList}
         keyboardShouldPersistTaps="handled"
@@ -818,7 +859,7 @@ export default function Chat() {
           <View style={styles.paywallCopy}>
             <Text style={styles.paywallTitle}>Conversa privada</Text>
             <Text style={styles.paywallText}>
-              Libere o chat para enviar mensagens, fotos e presentes.
+              A abertura é individual. Libere seu acesso para responder; as mensagens recebidas continuam visíveis.
             </Text>
           </View>
 

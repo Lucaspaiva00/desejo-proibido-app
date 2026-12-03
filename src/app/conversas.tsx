@@ -1,7 +1,9 @@
-import { router } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
+  Platform,
   FlatList,
   Image,
   Pressable,
@@ -24,20 +26,28 @@ export default function Conversas() {
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState<Filtro>("Todas");
 
-  useEffect(() => {
-    carregar();
-  }, []);
-
-  async function carregar() {
-    try {
-      const lista = await listarConversas();
-      setConversas(lista || []);
-    } catch (error) {
-      console.log(error);
-    } finally {
-      setLoading(false);
+  const [erro, setErro] = useState("");
+  useFocusEffect(useCallback(() => {
+    let ativo = true;
+    let consultando = false;
+    async function atualizar() {
+      if (consultando || AppState.currentState !== "active" || (Platform.OS === "web" && document.hidden)) return;
+      consultando = true;
+      try {
+        const lista = await listarConversas();
+        if (ativo) { setConversas(Array.isArray(lista) ? lista : []); setErro(""); }
+      } catch {
+        if (ativo) setErro("Não foi possível atualizar as conversas. Tentaremos novamente.");
+      } finally {
+        consultando = false;
+        if (ativo) setLoading(false);
+      }
     }
-  }
+    atualizar();
+    const timer = setInterval(atualizar, 2500);
+    const subscription = AppState.addEventListener("change", (state) => { if (state === "active") atualizar(); });
+    return () => { ativo = false; clearInterval(timer); subscription.remove(); };
+  }, []));
 
   function nome(item: any) {
     return item?.outro?.perfil?.nome || item?.outro?.nome || item?.outro?.email || "Usuário";
@@ -100,6 +110,7 @@ export default function Conversas() {
           })}
         </View>
 
+        {erro ? <Text accessibilityRole="alert" style={{ color: "#F0C960", marginVertical: 8 }}>{erro}</Text> : null}
         <FlatList
           data={lista}
           keyExtractor={(item) => String(item.id)}
