@@ -5,7 +5,10 @@ import {
   useAudioPlayer,
   useAudioPlayerStatus,
   useAudioRecorder,
+  useAudioRecorderState,
 } from "expo-audio";
+import { File } from "expo-file-system";
+import { createHoldAudio, formatRecordingTime } from "../services/hold-audio";
 import * as ImagePicker from "expo-image-picker";
 import { SymbolView } from "expo-symbols";
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
@@ -76,7 +79,10 @@ export default function Chat() {
   const params = useLocalSearchParams<{ conversaId?: string }>();
   const conversaIdParam = params.conversaId ? String(params.conversaId) : "";
   const gravador = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const gravadorOcupado = useRef(false);
+  const estadoGravador = useAudioRecorderState(gravador, 200);
+  const [preparandoAudio, setPreparandoAudio] = useState(false);
+  const inicioToqueAudio = useRef(0);
+  const controleAudio = useRef<ReturnType<typeof createHoldAudio> | null>(null);
   const conversaEmFoco = useRef(false);
   const usuarioAtualId = useRef("");
   const conversaAtualId = useRef(conversaIdParam);
@@ -96,7 +102,6 @@ export default function Chat() {
     confirmarVisiveis();
   }).current;
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60, minimumViewTime: 500 }).current;
-  const gravacaoAtiva = useRef(false);
   const envioCreditosOcupado = useRef(false);
   const [gravando, setGravando] = useState(false);
   const [enviandoAudio, setEnviandoAudio] = useState(false);
@@ -108,12 +113,7 @@ export default function Chat() {
     conversaEmFoco.current = true;
     return () => {
       conversaEmFoco.current = false;
-      if (!gravacaoAtiva.current) return;
-      gravacaoAtiva.current = false;
-      setGravando(false);
-      gravador.stop().catch(() => {}).finally(() => {
-        setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-      });
+      void controleAudio.current?.cancel();
     };
   }, [gravador]));
 
@@ -513,55 +513,47 @@ export default function Chat() {
     if (id) router.push(`/usuario?id=${id}`);
   }
 
-  async function alternarAudio() {
-    if (!conversaIdParam || !chatLiberado || gravadorOcupado.current) return;
-
-    gravadorOcupado.current = true;
-    let continuaGravando = false;
-    try {
-      if (!gravando) {
-        const permissao = await AudioModule.requestRecordingPermissionsAsync();
-        if (!permissao.granted) {
-          Alert.alert("Permissão necessária", "Permita o acesso ao microfone para gravar.");
-          return;
-        }
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-        if (!conversaEmFoco.current) return;
-        await gravador.prepareToRecordAsync();
-        if (!conversaEmFoco.current) {
-          await gravador.stop().catch(() => {});
-          return;
-        }
-        gravador.record();
-        gravacaoAtiva.current = true;
-        setGravando(true);
-        continuaGravando = true;
-        return;
-      }
-
-      gravacaoAtiva.current = false;
-      setEnviandoAudio(true);
-      const duracao = gravador.getStatus().durationMillis;
-      await gravador.stop();
-      if (!gravador.uri || duracao < 500) {
-        Alert.alert("Áudio muito curto", "Grave pelo menos meio segundo e tente novamente.");
-        return;
-      }
-
-      const mediaPath = await uploadAudioCloudinary(gravador.uri);
-      await enviarAudio(conversaIdParam, mediaPath, Math.round(duracao / 1000));
-      await Promise.all([carregarMensagens(conversaIdParam), carregarStatus(conversaIdParam)]);
-    } catch (error: any) {
-      Alert.alert("Não foi possível gravar ou enviar", error?.response?.data?.erro || error?.message);
-    } finally {
-      if (!continuaGravando) {
-        setGravando(false);
-        await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-      }
-      setEnviandoAudio(false);
-      gravadorOcupado.current = false;
-    }
+  function audioController() {
+    if (!controleAudio.current) controleAudio.current = createHoldAudio({
+      permission: async () => (await AudioModule.requestRecordingPermissionsAsync()).granted,
+      mode: async (recording) => { await setAudioModeAsync({ allowsRecording: recording, playsInSilentMode: true }); },
+      prepare: () => gravador.prepareToRecordAsync(),
+      record: () => gravador.record(),
+      stop: () => gravador.stop(),
+      duration: () => gravador.getStatus().durationMillis,
+      uri: () => gravador.uri,
+      active: (id) => conversaEmFoco.current && AppState.currentState === "active" && conversaAtualId.current === id && !(Platform.OS === "web" && document.hidden),
+      discard: (uri) => {
+        if (Platform.OS === "web") { if (uri.startsWith("blob:")) URL.revokeObjectURL(uri); }
+        else { const file = new File(uri); if (file.exists) file.delete(); }
+      },
+      send: async (id, uri, duration) => {
+        const mediaPath = await uploadAudioCloudinary(uri);
+        await enviarAudio(id, mediaPath, duration);
+        await Promise.all([carregarMensagens(id), carregarStatus(id)]);
+      },
+      state: (phase) => {
+        setPreparandoAudio(phase === "preparing");
+        setGravando(phase === "recording");
+        setEnviandoAudio(phase === "sending" || phase === "canceling");
+      },
+      error: (error: any) => Alert.alert("Não foi possível gravar ou enviar", error?.response?.data?.erro || error?.message || "Tente novamente."),
+    });
+    return controleAudio.current;
   }
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") void controleAudio.current?.cancel();
+    });
+    const onHidden = () => { if (document.hidden) void controleAudio.current?.cancel(); };
+    if (Platform.OS === "web") document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      subscription.remove();
+      if (Platform.OS === "web") document.removeEventListener("visibilitychange", onHidden);
+      void controleAudio.current?.cancel();
+    };
+  }, []);
 
   function abrirVideochamada() {
     router.push(`/videochamada?conversaId=${conversaIdParam}`);
@@ -903,7 +895,13 @@ export default function Chat() {
             <SymbolView name={{ ios: "gift.fill", android: "redeem", web: "redeem" } as any} size={22} tintColor={GOLD} style={styles.actionIcon} />
           </Pressable>
           <View style={styles.inputWrap}>
-            <TextInput
+            {gravando || preparandoAudio || enviandoAudio ? (
+              <View style={styles.recordingBar} accessibilityLiveRegion="polite">
+                <Text style={styles.recordingDot}>●</Text>
+                <Text style={styles.recordingTime}>{preparandoAudio ? "0:00" : formatRecordingTime(estadoGravador.durationMillis)}</Text>
+                <Text numberOfLines={1} style={styles.recordingHint}>{preparandoAudio ? "Preparando..." : enviandoAudio ? "Finalizando..." : "‹ Deslize para cancelar"}</Text>
+              </View>
+            ) : <TextInput
               value={texto}
               onChangeText={setTexto}
               editable={chatLiberado}
@@ -915,26 +913,39 @@ export default function Chat() {
               submitBehavior="submit"
               returnKeyType="send"
               onSubmitEditing={() => { if (!gravando && !enviandoAudio) void enviar(); }}
-            />
+            />}
           </View>
 
-          {gravando || enviandoAudio || !texto.trim() ? (
-            <Pressable
+          {gravando || preparandoAudio || enviandoAudio || !texto.trim() ? (
+            <View
               accessibilityRole="button"
-              accessibilityLabel={gravando ? "Parar e enviar áudio" : "Gravar áudio"}
-              disabled={!chatLiberado || enviandoAudio}
-              onPress={alternarAudio}
+              accessibilityLabel="Segure para gravar áudio; arraste para a esquerda para cancelar"
+              accessibilityState={{ disabled: !chatLiberado || enviandoAudio }}
+              onStartShouldSetResponder={() => chatLiberado && !enviandoAudio && !preparandoAudio}
+              onResponderGrant={(event) => {
+                inicioToqueAudio.current = event.nativeEvent.pageX;
+                void audioController().press(conversaIdParam);
+              }}
+              onResponderMove={(event) => {
+                if (event.nativeEvent.pageX - inicioToqueAudio.current <= -55) void controleAudio.current?.cancel();
+              }}
+              onResponderRelease={() => { void controleAudio.current?.release(); }}
+              onResponderTerminate={() => { void controleAudio.current?.cancel(); }}
+              onResponderTerminationRequest={() => false}
+              onAccessibilityTap={() => {
+                if (!chatLiberado || enviandoAudio) return;
+                if (controleAudio.current?.phase === "recording") void controleAudio.current.release();
+                else void audioController().press(conversaIdParam);
+              }}
               style={[styles.composerButton, styles.audioButton, gravando && styles.sendButton, (!chatLiberado || enviandoAudio) && styles.disabled]}
             >
-              <SymbolView
-                name={(gravando
-                  ? { ios: "stop.fill", android: "stop", web: "stop" }
-                  : { ios: "mic.fill", android: "mic", web: "mic" }) as any}
+              {preparandoAudio || enviandoAudio ? <ActivityIndicator size="small" color="#FFF" /> : <SymbolView
+                name={{ ios: "mic.fill", android: "mic", web: "mic" } as any}
                 size={23}
                 tintColor="#FFF"
                 style={styles.actionIcon}
-              />
-            </Pressable>
+              />}
+            </View>
           ) : (
             <Pressable
               accessibilityRole="button"
@@ -1141,6 +1152,10 @@ function Tool({
 }
 
 const styles = StyleSheet.create({
+  recordingBar: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  recordingDot: { color: RED_BRIGHT, fontSize: 13 },
+  recordingTime: { color: "#FFF", fontSize: 14, fontVariant: ["tabular-nums"] },
+  recordingHint: { color: "#B9B1A6", fontSize: 11, flex: 1 },
   container: {
     flex: 1,
     backgroundColor: "#000",
