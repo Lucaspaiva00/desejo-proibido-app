@@ -1,40 +1,27 @@
 import { io, Socket } from "socket.io-client";
 import { obterToken } from "../storage/auth";
-
 const SOCKET_ORIGIN = process.env.EXPO_PUBLIC_SOCKET_URL || "https://desejoproibido.app";
-
 let socketPromise: Promise<Socket> | null = null;
-
+let socketToken: string | null = null;
 export async function getRealtimeSocket(): Promise<Socket> {
-  if (socketPromise) return socketPromise;
-
-  socketPromise = (async () => {
-    const token = await obterToken();
-    if (!token) throw new Error("Sessão expirada");
-
+  const token = await obterToken();
+  if (!token) { await resetRealtimeSocket(); throw new Error("Sessão expirada"); }
+  if (socketPromise && socketToken === token) return socketPromise;
+  const previous = socketPromise;
+  socketToken = token;
+  const next = (async () => {
+    if (previous) (await previous.catch(() => null))?.disconnect();
     return io(SOCKET_ORIGIN, {
-      path: "/api/socket.io",
-      transports: ["websocket"],
-      reconnection: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelay: 800,
-      timeout: 12000,
-      auth: { token },
+      path: "/api/socket.io", transports: ["websocket"], reconnection: true,
+      reconnectionAttempts: Infinity, reconnectionDelay: 800, timeout: 12000, auth: { token },
     });
-  })().catch((error) => {
-    socketPromise = null;
-    throw error;
-  });
-
-  return socketPromise;
+  })();
+  socketPromise = next;
+  try { return await next; }
+  catch (error) { if (socketPromise === next) { socketPromise = null; socketToken = null; } throw error; }
 }
-
 export async function resetRealtimeSocket() {
-  if (!socketPromise) return;
-  try {
-    const socket = await socketPromise;
-    socket.disconnect();
-  } finally {
-    socketPromise = null;
-  }
+  const previous = socketPromise;
+  socketPromise = null; socketToken = null;
+  if (previous) (await previous.catch(() => null))?.disconnect();
 }

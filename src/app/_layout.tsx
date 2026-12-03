@@ -1,4 +1,5 @@
 import "react-native-gesture-handler";
+import { IncomingVideoCall } from "../components/IncomingVideoCall";
 
 import { Drawer } from "expo-router/drawer";
 import { SymbolView } from "expo-symbols";
@@ -535,7 +536,8 @@ export default function Layout() {
     </Drawer>
   );
 
-  return Platform.OS === "android" ? <KeyboardProvider>{drawer}</KeyboardProvider> : drawer;
+  const content = <>{drawer}<IncomingVideoCall /></>;
+  return Platform.OS === "android" ? <KeyboardProvider>{content}</KeyboardProvider> : content;
 }
 
 const styles = StyleSheet.create({
