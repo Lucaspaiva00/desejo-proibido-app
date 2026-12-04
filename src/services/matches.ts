@@ -12,3 +12,8 @@ export async function buscarMatches() {
 
     return data;
 }
+export async function buscarCurtidos() {
+    const token = await obterToken();
+    const { data } = await api.get("/curtidas/minhas", { headers: { Authorization: `Bearer ${token}` } });
+    return data;
+}

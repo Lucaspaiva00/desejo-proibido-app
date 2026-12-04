@@ -1,8 +1,10 @@
+import { useFocusEffect } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   Pressable,
   ScrollView,
@@ -25,7 +27,6 @@ import { apiErrorMessage } from "../services/http";
 import { getRealtimeSocket } from "../services/liveSocket";
 
 const pixTypes = ["CPF", "CNPJ", "EMAIL", "TELEFONE", "ALEATORIA"] as const;
-const dias = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 
 function moneyFromCentavos(value: number) {
   return (Number(value || 0) / 100).toLocaleString("pt-BR", {
@@ -77,27 +78,31 @@ export default function CriadoraScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    carregar();
-
+  useFocusEffect(useCallback(() => {
+    let active = true;
     let socket: any;
-    const reload = () => carregar();
-
+    const reload = () => { if (active && AppState.currentState === 'active') carregar(); };
+    reload();
+    const timer = setInterval(reload, 10000);
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') reload(); });
     (async () => {
       try {
         socket = await getRealtimeSocket();
-        socket.on("creator:status", reload);
-        socket.on("creator:payout:update", reload);
-        socket.on("wallet:update", reload);
+        if (!active) return;
+        socket.on('creator:status', reload);
+        socket.on('creator:payout:update', reload);
+        socket.on('wallet:update', reload);
       } catch {}
     })();
-
     return () => {
-      socket?.off("creator:status", reload);
-      socket?.off("creator:payout:update", reload);
-      socket?.off("wallet:update", reload);
+      active = false;
+      clearInterval(timer);
+      subscription.remove();
+      socket?.off('creator:status', reload);
+      socket?.off('creator:payout:update', reload);
+      socket?.off('wallet:update', reload);
     };
-  }, [carregar]);
+  }, [carregar]));
 
   const config = financeiro?.configuracao || status?.configuracaoFinanceira || {};
   const centsPerCredit = Number(
@@ -220,13 +225,14 @@ export default function CriadoraScreen() {
     ? financeiro.saques
     : [];
 
-  const pendingMoney = moneyFromCentavos(bloqueado * centsPerCredit);
-  const availableMoney = moneyFromCentavos(disponivel * centsPerCredit);
+  const pendingMoney = moneyFromCentavos(financeiro?.carteira?.bloqueadoCentavos ?? bloqueado * centsPerCredit);
+  const availableMoney = moneyFromCentavos(financeiro?.carteira?.disponivelCentavos ?? disponivel * centsPerCredit);
 
   const resumo7Dias = Array.isArray(financeiro?.resumo7Dias)
     ? financeiro.resumo7Dias.slice(-7)
     : [];
 
+  const dias: string[] = resumo7Dias.map((item: any) => String(item.dia));
   const chartValues = dias.map((_, index) =>
     Number(resumo7Dias[index]?.valorCentavos || 0)
   );
@@ -279,13 +285,13 @@ export default function CriadoraScreen() {
                       style={styles.moneyIcon}
                     />
                   </View>
-                  <Text style={styles.moneyLabel}>Saldo pendente</Text>
+                  <Text style={styles.moneyLabel}>Saldo em saque</Text>
                 </View>
 
                 <Text style={styles.moneyValue}>{pendingMoney}</Text>
                 <Text style={styles.moneyHelper}>
                   {bloqueado > 0
-                    ? "Disponível após aprovação"
+                    ? "Reservado para processamento"
                     : "Nada pendente"}
                 </Text>
               </View>
@@ -357,7 +363,7 @@ export default function CriadoraScreen() {
               <View style={styles.payoutCard}>
                 <Text style={styles.payoutTitle}>Solicitar saque PIX</Text>
                 <Text style={styles.payoutText}>
-                  Os créditos ficam bloqueados enquanto o saque estiver em análise.
+                  Informe sua chave PIX. Os créditos ficam bloqueados durante a análise. Após a aprovação, a administração faz o PIX e registra o pagamento.
                 </Text>
 
                 <TextInput
@@ -420,6 +426,9 @@ export default function CriadoraScreen() {
               </View>
             ) : null}
 
+            <Text style={styles.moneyHelper}>Você recebe 60% dos presentes; 40% ficam com a plataforma. Os ganhos abaixo já estão líquidos.</Text>
+            <Text style={styles.moneyHelper}>As frações de crédito são arredondadas a favor da criadora.</Text>
+            <Text style={styles.moneyHelper}>1 crédito recebido = {moneyFromCentavos(centsPerCredit)} · Ganhos acumulados: {moneyFromCentavos(ganhoCentavos)}</Text>
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Resumo dos ganhos</Text>
 
@@ -440,9 +449,9 @@ export default function CriadoraScreen() {
               <View style={[styles.gridLine, { bottom: 110 }]} />
 
               <View style={styles.axisLabels}>
-                <Text style={styles.axisText}>R$ 300</Text>
-                <Text style={styles.axisText}>R$ 200</Text>
-                <Text style={styles.axisText}>R$ 100</Text>
+                <Text style={styles.axisText}>{moneyFromCentavos(chartMax)}</Text>
+                <Text style={styles.axisText}>{moneyFromCentavos(Math.round(chartMax * 2/3))}</Text>
+                <Text style={styles.axisText}>{moneyFromCentavos(Math.round(chartMax /3))}</Text>
                 <Text style={styles.axisText}>R$ 0</Text>
               </View>
 
@@ -472,15 +481,15 @@ export default function CriadoraScreen() {
             <View style={styles.revenueRows}>
               <RevenueRow
                 symbol={{ ios: "video.fill", android: "videocam", web: "videocam" }}
-                label="Presentes em videochamadas"
-                value={moneyFromCentavos(ganhoCentavos)}
+                label="Presentes no chat"
+                value={moneyFromCentavos(financeiro?.ganhos?.chat?.valorCentavos ?? 0)}
                 accent="red"
               />
 
               <RevenueRow
                 symbol={{ ios: "doc.text.fill", android: "description", web: "description" }}
-                label="Venda de conteúdo"
-                value={moneyFromCentavos(0)}
+                label="Ganhos em lives"
+                value={moneyFromCentavos(financeiro?.ganhos?.lives?.valorCentavos ?? 0)}
                 accent="red"
               />
             </View>

@@ -2,6 +2,8 @@
   "expo": {
     "name": "Desejo Proibido",
     "slug": "desejo-proibido-app",
+    "owner": "lucaspaiva00",
+    "extra": { "eas": { "projectId": "645eb79a-2746-49a2-b0da-b342bfbfd7bc" } },
     "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -11,7 +13,7 @@
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "com.desejoproibido.app",
       "supportsTablet": false,
-      "buildNumber": "2"
+      "buildNumber": "4"
     },
     "android": {
       "adaptiveIcon": {
@@ -23,7 +25,7 @@
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize",
       "package": "com.desejoproibido.app",
-      "versionCode": 2
+      "versionCode": 9
     },
     "web": {
       "output": "static",
@@ -42,6 +44,7 @@
         }
       ],
       "expo-web-browser",
+      ["expo-secure-store", { "faceIDPermission": "Permitir que o Desejo Proibido use o Face ID para acessar sua conta." }],
       "expo-notifications",
       "expo-dev-client",
       ["expo-audio", { "microphonePermission": "Permitir a gravação de mensagens de áudio." }],

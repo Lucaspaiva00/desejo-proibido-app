@@ -187,3 +187,8 @@ export async function obterMidia(mensagemId: string) {
     );
     return data;
 }
+
+export async function marcarMensagensLidas(conversaId: string, ids: string[]) {
+    const headers = await authHeader();
+    await api.post(`/conversas/${conversaId}/lidas`, { ids }, { headers });
+}

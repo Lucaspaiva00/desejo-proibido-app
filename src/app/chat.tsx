@@ -5,18 +5,23 @@ import {
   useAudioPlayer,
   useAudioPlayerStatus,
   useAudioRecorder,
+  useAudioRecorderState,
 } from "expo-audio";
+import { GiftPicker } from "../components/GiftPicker";
+import { File } from "expo-file-system";
+import { createHoldAudio, formatRecordingTime } from "../services/hold-audio";
 import * as ImagePicker from "expo-image-picker";
 import { SymbolView } from "expo-symbols";
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { router, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   FlatList,
   Image,
-  Keyboard,
   KeyboardAvoidingView,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -26,6 +31,9 @@ import {
   TextInput,
   View,
 } from "react-native";
+import {
+  KeyboardAvoidingView as NativeKeyboardAvoidingView,
+} from "react-native-keyboard-controller";
 import { buscarUsuarioLogado } from "../services/auth";
 import { api } from "../services/api";
 import { presentearCreditos } from "../services/carteira";
@@ -39,11 +47,15 @@ import {
   enviarMensagemTexto,
   liberarConversa,
   listarConversas,
+  marcarMensagensLidas,
   statusConversa,
 } from "../services/chat";
 import { enviarPresente, listarPresentes } from "../services/presentes";
 import { uploadAudioCloudinary, uploadFotoCloudinary } from "../services/upload";
 import { obterToken } from "../storage/auth";
+
+const ChatKeyboardAvoidingView =
+  Platform.OS === "android" ? NativeKeyboardAvoidingView : KeyboardAvoidingView;
 
 const GOLD = "#E8BE5A";
 const RED = "#C70A27";
@@ -69,14 +81,33 @@ export default function Chat() {
   const params = useLocalSearchParams<{ conversaId?: string }>();
   const conversaIdParam = params.conversaId ? String(params.conversaId) : "";
   const gravador = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const gravadorOcupado = useRef(false);
+  const estadoGravador = useAudioRecorderState(gravador, 200);
+  const [preparandoAudio, setPreparandoAudio] = useState(false);
+  const inicioToqueAudio = useRef(0);
+  const controleAudio = useRef<ReturnType<typeof createHoldAudio> | null>(null);
   const conversaEmFoco = useRef(false);
-  const gravacaoAtiva = useRef(false);
+  const usuarioAtualId = useRef("");
+  const conversaAtualId = useRef(conversaIdParam);
+  conversaAtualId.current = conversaIdParam;
+  const ultimaConsulta = useRef(0);
+  const consultaEmAndamento = useRef("");
+  const mensagensVisiveis = useRef<any[]>([]);
+  const [erroMensagens, setErroMensagens] = useState("");
+  async function confirmarVisiveis() {
+    const id = conversaAtualId.current;
+    if (!usuarioAtualId.current || !conversaEmFoco.current || AppState.currentState !== "active" || (Platform.OS === "web" && document.hidden)) return;
+    const ids = mensagensVisiveis.current.filter((m) => m.conversaId === id && String(m.autorId) !== usuarioAtualId.current && !m.lidaEm).map((m) => m.id);
+    if (ids.length) await marcarMensagensLidas(id, ids).catch(() => {});
+  }
+  const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
+    mensagensVisiveis.current = viewableItems.map((entry: any) => entry.item);
+    confirmarVisiveis();
+  }).current;
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60, minimumViewTime: 500 }).current;
   const envioCreditosOcupado = useRef(false);
   const [gravando, setGravando] = useState(false);
   const [enviandoAudio, setEnviandoAudio] = useState(false);
-  const [tecladoVisivel, setTecladoVisivel] = useState(false);
-  const [dialogo, setDialogo] = useState<"opcoes" | "creditos" | null>(null);
+  const [dialogo, setDialogo] = useState<"opcoes" | "creditos" | "atalhos" | "presentes" | null>(null);
   const [quantidadeCreditos, setQuantidadeCreditos] = useState("");
   const [transferindoCreditos, setTransferindoCreditos] = useState(false);
 
@@ -84,23 +115,9 @@ export default function Chat() {
     conversaEmFoco.current = true;
     return () => {
       conversaEmFoco.current = false;
-      if (!gravacaoAtiva.current) return;
-      gravacaoAtiva.current = false;
-      setGravando(false);
-      gravador.stop().catch(() => {}).finally(() => {
-        setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-      });
+      void controleAudio.current?.cancel();
     };
   }, [gravador]));
-
-  useEffect(() => {
-    const show = Keyboard.addListener("keyboardDidShow", () => setTecladoVisivel(true));
-    const hide = Keyboard.addListener("keyboardDidHide", () => setTecladoVisivel(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
 
   const [meuId, setMeuId] = useState("");
   const [loading, setLoading] = useState(true);
@@ -110,14 +127,54 @@ export default function Chat() {
   const [texto, setTexto] = useState("");
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [presentes, setPresentes] = useState<any[]>([]);
+  const [carregandoPresentes, setCarregandoPresentes] = useState(false);
+  const [erroPresentes, setErroPresentes] = useState("");
+  useEffect(() => { if (dialogo === "presentes") Keyboard.dismiss(); }, [dialogo]);
+  async function carregarCatalogoPresentes() {
+    setCarregandoPresentes(true); setErroPresentes("");
+    try { const itens = await listarPresentes(); setPresentes(Array.isArray(itens) ? itens : []); return itens; }
+    catch { setErroPresentes("Não foi possível carregar os presentes."); return []; }
+    finally { setCarregandoPresentes(false); }
+  }
   const [chatLiberado, setChatLiberado] = useState(false);
   const [saldoCreditos, setSaldoCreditos] = useState(0);
+  const navigation = useNavigation();
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <View style={styles.headerCreditContainer}>
+          <View style={styles.creditBadge}>
+            <SymbolView
+              name={{ ios: "diamond.fill", android: "diamond", web: "diamond" } as any}
+              size={18}
+              tintColor={GOLD}
+              style={styles.creditDiamondIcon}
+            />
+            <Text style={styles.creditBalance}>
+              {saldoCreditos.toLocaleString("pt-BR")}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Comprar créditos"
+              onPress={() => router.push("/creditos")}
+              style={styles.creditPlus}
+            >
+              <Text style={styles.creditPlusText}>+</Text>
+            </Pressable>
+          </View>
+        </View>
+      ),
+    });
+  }, [navigation, saldoCreditos]);
   const [custoCreditos, setCustoCreditos] = useState(10);
   const [enviando, setEnviando] = useState(false);
   const [enviandoMidia, setEnviandoMidia] = useState(false);
   const [presenteEmEnvio, setPresenteEmEnvio] = useState<string | null>(null);
 
   useEffect(() => {
+    setMensagens([]);
+    mensagensVisiveis.current = [];
     iniciar();
   }, [conversaIdParam]);
 
@@ -125,12 +182,26 @@ export default function Chat() {
     if (!conversaIdParam) return;
 
     const interval = setInterval(() => {
+      if (!conversaEmFoco.current || AppState.currentState !== "active") return;
       carregarMensagens(conversaIdParam, true);
       carregarStatus(conversaIdParam);
     }, 2500);
 
-    return () => clearInterval(interval);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active" && conversaEmFoco.current) {
+        carregarMensagens(conversaIdParam, true);
+        carregarStatus(conversaIdParam);
+      }
+    });
+    return () => { clearInterval(interval); subscription.remove(); };
   }, [conversaIdParam]);
+
+  useFocusEffect(useCallback(() => {
+    if (usuarioAtualId.current && conversaIdParam) {
+      carregarMensagens(conversaIdParam, true);
+      carregarStatus(conversaIdParam);
+    }
+  }, [conversaIdParam]));
 
   async function authHeader() {
     const token = await obterToken();
@@ -149,10 +220,11 @@ export default function Chat() {
       const [usuario, lista, listaPresentes] = await Promise.all([
         buscarUsuarioLogado(),
         listarConversas(),
-        listarPresentes(),
+        carregarCatalogoPresentes(),
       ]);
 
-      setMeuId(usuario?.id || "");
+      usuarioAtualId.current = String(usuario?.id || "");
+      setMeuId(usuarioAtualId.current);
       setPresentes(Array.isArray(listaPresentes) ? listaPresentes : []);
 
       const conversa = (lista || []).find(
@@ -191,19 +263,28 @@ export default function Chat() {
   }
 
   async function carregarMensagens(conversaId: string, silent = false) {
+    if (consultaEmAndamento.current === conversaId) return;
+    consultaEmAndamento.current = conversaId;
+    const consulta = ++ultimaConsulta.current;
     try {
       const data = await buscarMensagens(conversaId);
       const novas = Array.isArray(data?.mensagens) ? data.mensagens : [];
+      if (consulta !== ultimaConsulta.current || conversaId !== conversaAtualId.current || !conversaEmFoco.current || AppState.currentState !== "active" || (Platform.OS === "web" && document.hidden)) return;
       setMensagens(novas);
+      setErroMensagens("");
+      await confirmarVisiveis();
 
     } catch (error) {
-      if (!silent) console.log("Erro ao carregar mensagens:", error);
+      if (consulta === ultimaConsulta.current && conversaId === conversaAtualId.current) setErroMensagens("Não foi possível atualizar as mensagens. Tentaremos novamente.");
+    } finally {
+      if (consulta === ultimaConsulta.current) consultaEmAndamento.current = "";
     }
   }
 
   async function carregarStatus(conversaId: string) {
     try {
       const data = await statusConversa(conversaId);
+      if (conversaId !== conversaAtualId.current) return;
       setChatLiberado(!!data.chatLiberado);
       setSaldoCreditos(Number(data.saldoCreditos || 0));
       setCustoCreditos(Number(data.custoCreditos || 10));
@@ -315,20 +396,12 @@ export default function Chat() {
   async function enviarPresenteChat(presenteId: string) {
     try {
       setPresenteEmEnvio(presenteId);
-      await enviarPresente(conversaIdParam, presenteId);
-
-      await Promise.all([
-        carregarMensagens(conversaIdParam),
-        carregarStatus(conversaIdParam),
-      ]);
-    } catch (error: any) {
-      Alert.alert(
-        "Erro",
-        error?.response?.data?.erro || "Não foi possível enviar o presente."
-      );
-    } finally {
-      setPresenteEmEnvio(null);
-    }
+      const result = await enviarPresente(conversaIdParam, presenteId);
+      if (typeof result?.saldoCreditos === "number") setSaldoCreditos(result.saldoCreditos);
+      await Promise.all([carregarMensagens(conversaIdParam), carregarStatus(conversaIdParam)]);
+      setDialogo(null);
+    } catch (error) { await carregarStatus(conversaIdParam); throw error; }
+    finally { setPresenteEmEnvio(null); }
   }
 
   async function enviarCreditos() {
@@ -381,19 +454,20 @@ export default function Chat() {
   }
 
   async function enviar() {
-    if (!conversaIdParam || !texto.trim() || !chatLiberado) return;
+    if (!conversaIdParam || !texto.trim() || !chatLiberado || enviando) return;
 
+    const mensagem = texto.trim();
     try {
       setEnviando(true);
 
       if (editandoId) {
-        await editarMensagem(editandoId, texto.trim());
+        await editarMensagem(editandoId, mensagem);
         setEditandoId(null);
       } else {
-        await enviarMensagemTexto(conversaIdParam, texto.trim());
+        await enviarMensagemTexto(conversaIdParam, mensagem);
       }
 
-      setTexto("");
+      setTexto((atual) => atual === texto ? "" : atual);
 
       await Promise.all([
         carregarMensagens(conversaIdParam),
@@ -442,55 +516,47 @@ export default function Chat() {
     if (id) router.push(`/usuario?id=${id}`);
   }
 
-  async function alternarAudio() {
-    if (!conversaIdParam || !chatLiberado || gravadorOcupado.current) return;
-
-    gravadorOcupado.current = true;
-    let continuaGravando = false;
-    try {
-      if (!gravando) {
-        const permissao = await AudioModule.requestRecordingPermissionsAsync();
-        if (!permissao.granted) {
-          Alert.alert("Permissão necessária", "Permita o acesso ao microfone para gravar.");
-          return;
-        }
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-        if (!conversaEmFoco.current) return;
-        await gravador.prepareToRecordAsync();
-        if (!conversaEmFoco.current) {
-          await gravador.stop().catch(() => {});
-          return;
-        }
-        gravador.record();
-        gravacaoAtiva.current = true;
-        setGravando(true);
-        continuaGravando = true;
-        return;
-      }
-
-      gravacaoAtiva.current = false;
-      setEnviandoAudio(true);
-      const duracao = gravador.getStatus().durationMillis;
-      await gravador.stop();
-      if (!gravador.uri || duracao < 500) {
-        Alert.alert("Áudio muito curto", "Grave pelo menos meio segundo e tente novamente.");
-        return;
-      }
-
-      const mediaPath = await uploadAudioCloudinary(gravador.uri);
-      await enviarAudio(conversaIdParam, mediaPath, Math.round(duracao / 1000));
-      await Promise.all([carregarMensagens(conversaIdParam), carregarStatus(conversaIdParam)]);
-    } catch (error: any) {
-      Alert.alert("Não foi possível gravar ou enviar", error?.response?.data?.erro || error?.message);
-    } finally {
-      if (!continuaGravando) {
-        setGravando(false);
-        await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-      }
-      setEnviandoAudio(false);
-      gravadorOcupado.current = false;
-    }
+  function audioController() {
+    if (!controleAudio.current) controleAudio.current = createHoldAudio({
+      permission: async () => (await AudioModule.requestRecordingPermissionsAsync()).granted,
+      mode: async (recording) => { await setAudioModeAsync({ allowsRecording: recording, playsInSilentMode: true }); },
+      prepare: () => gravador.prepareToRecordAsync(),
+      record: () => gravador.record(),
+      stop: () => gravador.stop(),
+      duration: () => gravador.getStatus().durationMillis,
+      uri: () => gravador.uri,
+      active: (id) => conversaEmFoco.current && AppState.currentState === "active" && conversaAtualId.current === id && !(Platform.OS === "web" && document.hidden),
+      discard: (uri) => {
+        if (Platform.OS === "web") { if (uri.startsWith("blob:")) URL.revokeObjectURL(uri); }
+        else { const file = new File(uri); if (file.exists) file.delete(); }
+      },
+      send: async (id, uri, duration) => {
+        const mediaPath = await uploadAudioCloudinary(uri);
+        await enviarAudio(id, mediaPath, duration);
+        await Promise.all([carregarMensagens(id), carregarStatus(id)]);
+      },
+      state: (phase) => {
+        setPreparandoAudio(phase === "preparing");
+        setGravando(phase === "recording");
+        setEnviandoAudio(phase === "sending" || phase === "canceling");
+      },
+      error: (error: any) => Alert.alert("Não foi possível gravar ou enviar", error?.response?.data?.erro || error?.message || "Tente novamente."),
+    });
+    return controleAudio.current;
   }
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") void controleAudio.current?.cancel();
+    });
+    const onHidden = () => { if (document.hidden) void controleAudio.current?.cancel(); };
+    if (Platform.OS === "web") document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      subscription.remove();
+      if (Platform.OS === "web") document.removeEventListener("visibilitychange", onHidden);
+      void controleAudio.current?.cancel();
+    };
+  }, []);
 
   function abrirVideochamada() {
     router.push(`/videochamada?conversaId=${conversaIdParam}`);
@@ -527,9 +593,10 @@ export default function Chat() {
   }
 
   return (
-    <KeyboardAvoidingView
+    <ChatKeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior={Platform.select({ android: "height", ios: "padding" })}
+      {...(Platform.OS === "android" ? { automaticOffset: true } : {})}
     >
       <View style={styles.chatHeader}>
         <Pressable
@@ -576,7 +643,7 @@ export default function Chat() {
                 <SymbolView
                   name={{ ios: "checkmark.seal.fill", android: "verified", web: "verified" } as any}
                   size={16}
-                  tintColor="#61C8FF"
+                  tintColor={GOLD}
                   style={styles.badgeIcon}
                 />
               </View>
@@ -592,23 +659,12 @@ export default function Chat() {
 
         <View style={styles.headerActions}>
           <Pressable
-            onPress={() =>
-              Alert.alert(
-                "Chamada de áudio",
-                "Chamadas de áudio ainda não estão disponíveis nesta versão."
-              )
-            }
-            style={({ pressed }) => [
-              styles.headerRound,
-              pressed && styles.pressed,
-            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Enviar presente"
+            onPress={() => setDialogo("presentes")}
+            style={styles.headerRound}
           >
-            <SymbolView
-              name={{ ios: "phone.fill", android: "call", web: "call" } as any}
-              size={23}
-              tintColor={GOLD}
-              style={styles.headerRoundIcon}
-            />
+            <SymbolView name={{ ios: "gift.fill", android: "redeem", web: "redeem" } as any} size={22} tintColor={GOLD} style={styles.actionIcon} />
           </Pressable>
 
           <Pressable
@@ -639,33 +695,16 @@ export default function Chat() {
         </View>
       </View>
 
-      <View style={styles.creditStrip}>
-        <View style={styles.creditBadge}>
-          <SymbolView
-            name={{ ios: "diamond.fill", android: "diamond", web: "diamond" } as any}
-            size={18}
-            tintColor="#4EC7FF"
-            style={styles.creditDiamondIcon}
-          />
-          <Text style={styles.creditBalance}>
-            {saldoCreditos.toLocaleString("pt-BR")}
-          </Text>
-          <Pressable
-            onPress={() => router.push("/creditos")}
-            style={styles.creditPlus}
-          >
-            <Text style={styles.creditPlusText}>+</Text>
-          </Pressable>
-        </View>
-      </View>
-
       <View style={styles.dateWrap}>
         <View style={styles.dateChip}>
           <Text style={styles.dateText}>Hoje</Text>
         </View>
       </View>
 
+      {erroMensagens ? <Text accessibilityRole="alert" style={{ color: GOLD, padding: 8 }}>{erroMensagens}</Text> : null}
       <FlatList
+        onViewableItemsChanged={onViewableItemsChanged}
+        viewabilityConfig={viewabilityConfig}
         inverted
         style={styles.messageList}
         keyboardShouldPersistTaps="handled"
@@ -696,7 +735,7 @@ export default function Chat() {
                 ) : null}
                 <View style={styles.mediaMetaRow}>
                   <Text style={styles.messageTime}>{time}</Text>
-                  {minha ? <Text style={styles.checks}>✓✓</Text> : null}
+                  {minha ? <Text accessibilityLabel={item.lidaEm ? "Lida" : "Enviada"} style={[styles.checks, item.lidaEm && styles.checksRead]}>✓✓</Text> : null}
                 </View>
               </View>
             );
@@ -714,7 +753,10 @@ export default function Chat() {
                 ) : (
                   <Text style={styles.bubbleText}>Áudio indisponível</Text>
                 )}
-                <Text style={styles.messageTime}>{time}</Text>
+                <View style={styles.bubbleMeta}>
+                  <Text style={styles.messageTime}>{time}</Text>
+                  {minha ? <Text accessibilityLabel={item.lidaEm ? "Lida" : "Enviada"} style={[styles.checks, item.lidaEm && styles.checksRead]}>✓✓</Text> : null}
+                </View>
               </View>
             );
           }
@@ -767,7 +809,7 @@ export default function Chat() {
 
                 <View style={styles.photoTime}>
                   <Text style={styles.messageTime}>{time}</Text>
-                  {minha ? <Text style={styles.checks}>✓✓</Text> : null}
+                  {minha ? <Text accessibilityLabel={item.lidaEm ? "Lida" : "Enviada"} style={[styles.checks, item.lidaEm && styles.checksRead]}>✓✓</Text> : null}
                 </View>
               </Pressable>
             );
@@ -795,7 +837,7 @@ export default function Chat() {
 
               <View style={styles.bubbleMeta}>
                 <Text style={styles.messageTime}>{time}</Text>
-                {minha ? <Text style={styles.checks}>✓✓</Text> : null}
+                {minha ? <Text accessibilityLabel={item.lidaEm ? "Lida" : "Enviada"} style={[styles.checks, item.lidaEm && styles.checksRead]}>✓✓</Text> : null}
               </View>
             </Pressable>
           );
@@ -812,7 +854,7 @@ export default function Chat() {
           <View style={styles.paywallCopy}>
             <Text style={styles.paywallTitle}>Conversa privada</Text>
             <Text style={styles.paywallText}>
-              Libere o chat para enviar mensagens, fotos e presentes.
+              A abertura é individual. Libere seu acesso para responder; as mensagens recebidas continuam visíveis.
             </Text>
           </View>
 
@@ -829,190 +871,154 @@ export default function Chat() {
             <SymbolView
               name={{ ios: "diamond.fill", android: "diamond", web: "diamond" } as any}
               size={16}
-              tintColor="#7CE1FF"
+              tintColor={GOLD}
               style={styles.unlockDiamond}
             />
           </Pressable>
         </View>
       ) : null}
 
-      {!tecladoVisivel && presentes.length ? (
-        <View style={styles.giftsStrip}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.giftsContent}
+      <View style={styles.chatControls}>
+        <View style={styles.composer}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Anexos"
+            accessibilityState={{ expanded: dialogo === "atalhos" }}
+            onPress={() => setDialogo("atalhos")}
+            style={[styles.composerButton, styles.shortcutButton]}
           >
-            {presentes.map((item: any) => {
-              const imageUrl = absoluteAsset(item.imagemUrl);
-              const enviandoEste = presenteEmEnvio === String(item.id);
-
-              return (
-                <Pressable
-                  key={String(item.id)}
-                  disabled={!chatLiberado || !!presenteEmEnvio}
-                  onPress={() => enviarPresenteChat(String(item.id))}
-                  style={({ pressed }) => [
-                    styles.giftItem,
-                    (!chatLiberado || enviandoEste) && styles.disabled,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <View style={styles.giftImageFrame}>
-                    {imageUrl ? (
-                      <Image
-                        source={{ uri: imageUrl }}
-                        resizeMode="contain"
-                        style={styles.giftImage}
-                      />
-                    ) : null}
-                  </View>
-                  <View style={styles.giftCostRow}>
-                    <SymbolView
-                      name={{ ios: "diamond.fill", android: "diamond", web: "diamond" } as any}
-                      size={12}
-                      tintColor="#42CBFF"
-                      style={styles.giftDiamond}
-                    />
-                    <Text style={styles.giftCost}>
-                      {Number(item.custoCreditos || 0)}
-                    </Text>
-                  </View>
-                  <Text numberOfLines={1} style={styles.giftName}>
-                    {item.nome || "Presente"}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      ) : null}
-
-      {!tecladoVisivel ? <View style={styles.toolsStrip}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.toolsContent}
-        >
-          <Tool
-            label="Foto"
-            color="#E51D43"
-            icon={{ ios: "camera.fill", android: "photo_camera", web: "photo_camera" }}
-            onPress={tirarFoto}
-            disabled={!chatLiberado || enviandoMidia}
-          />
-          <Tool
-            label="Galeria"
-            color="#7C37E8"
-            icon={{ ios: "photo.fill", android: "photo_library", web: "photo_library" }}
-            onPress={selecionarFoto}
-            disabled={!chatLiberado || enviandoMidia}
-          />
-          <Tool
-            label={gravando ? "Enviar áudio" : "Áudio"}
-            color="#156DDF"
-            icon={{ ios: "mic.fill", android: "mic", web: "mic" }}
-            onPress={alternarAudio}
-            disabled={!chatLiberado || enviandoAudio}
-          />
-          <Tool
-            label="Vídeo"
-            color="#9A6A00"
-            icon={{ ios: "video.fill", android: "videocam", web: "videocam" }}
-            onPress={abrirVideochamada}
-          />
-          <Tool
-            label="Presente"
-            color="#A80724"
-            icon={{ ios: "gift.fill", android: "redeem", web: "redeem" }}
-            onPress={() => {
-              if (!chatLiberado) {
-                Alert.alert("Conversa bloqueada", "Libere o chat antes de enviar presentes.");
+            <SymbolView name={{ ios: "plus", android: "add", web: "add" } as any} size={22} tintColor={GOLD} style={styles.actionIcon} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Enviar presente"
+            onPress={() => setDialogo("presentes")}
+            style={[styles.composerButton, styles.shortcutButton]}
+          >
+            <SymbolView name={{ ios: "gift.fill", android: "redeem", web: "redeem" } as any} size={22} tintColor={GOLD} style={styles.actionIcon} />
+          </Pressable>
+          <View style={styles.inputWrap}>
+            {gravando || preparandoAudio || enviandoAudio ? (
+              <View style={styles.recordingBar} accessibilityLiveRegion="polite">
+                <Text style={styles.recordingDot}>●</Text>
+                <Text style={styles.recordingTime}>{preparandoAudio ? "0:00" : formatRecordingTime(estadoGravador.durationMillis)}</Text>
+                <Text numberOfLines={1} style={styles.recordingHint}>{preparandoAudio ? "Preparando..." : enviandoAudio ? "Finalizando..." : "‹ Deslize para cancelar"}</Text>
+              </View>
+            ) : <TextInput
+              value={texto}
+              onChangeText={setTexto}
+              editable={chatLiberado}
+              placeholder={
+                editandoId ? "Editando mensagem..." : "Digite uma mensagem..."
               }
-            }}
-          />
-          <Tool
-            label="Comprar créditos"
-            color="#087D52"
-            icon={{ ios: "wallet.bifold.fill", android: "wallet", web: "wallet" }}
-            onPress={() => router.push("/creditos")}
-          />
-          <Tool
-            label="Mais"
-            color="#34363C"
-            icon={{ ios: "plus", android: "add", web: "add" }}
-            onPress={() => setDialogo("opcoes")}
-          />
-        </ScrollView>
-      </View> : null}
+              placeholderTextColor="#77716D"
+              style={styles.input}
+              submitBehavior="submit"
+              returnKeyType="send"
+              onSubmitEditing={() => { if (!gravando && !enviandoAudio) void enviar(); }}
+            />}
+          </View>
 
-      <View style={styles.composer}>
-        <View style={styles.inputWrap}>
-          <SymbolView
-            name={{ ios: "face.smiling", android: "sentiment_satisfied", web: "sentiment_satisfied" } as any}
-            size={23}
-            tintColor="#9C9794"
-            style={styles.smileIcon}
-          />
-          <TextInput
-            value={texto}
-            onChangeText={setTexto}
-            editable={chatLiberado && !enviando}
-            onFocus={() => { if (Platform.OS === "android") setTecladoVisivel(true); }}
-            onBlur={() => setTecladoVisivel(false)}
-            placeholder={
-              editandoId ? "Editando mensagem..." : "Digite uma mensagem..."
-            }
-            placeholderTextColor="#77716D"
-            style={styles.input}
-            returnKeyType="send"
-            onSubmitEditing={enviar}
-          />
+          {gravando || preparandoAudio || enviandoAudio || !texto.trim() ? (
+            <View
+              accessibilityRole="button"
+              accessibilityLabel="Segure para gravar áudio; arraste para a esquerda para cancelar"
+              accessibilityState={{ disabled: !chatLiberado || enviandoAudio }}
+              onStartShouldSetResponder={() => chatLiberado && !enviandoAudio && !preparandoAudio}
+              onResponderGrant={(event) => {
+                inicioToqueAudio.current = event.nativeEvent.pageX;
+                void audioController().press(conversaIdParam);
+              }}
+              onResponderMove={(event) => {
+                if (event.nativeEvent.pageX - inicioToqueAudio.current <= -55) void controleAudio.current?.cancel();
+              }}
+              onResponderRelease={() => { void controleAudio.current?.release(); }}
+              onResponderTerminate={() => { void controleAudio.current?.cancel(); }}
+              onResponderTerminationRequest={() => false}
+              onAccessibilityTap={() => {
+                if (!chatLiberado || enviandoAudio) return;
+                if (controleAudio.current?.phase === "recording") void controleAudio.current.release();
+                else void audioController().press(conversaIdParam);
+              }}
+              style={[styles.composerButton, styles.audioButton, gravando && styles.sendButton, (!chatLiberado || enviandoAudio) && styles.disabled]}
+            >
+              {preparandoAudio || enviandoAudio ? <ActivityIndicator size="small" color="#FFF" /> : <SymbolView
+                name={{ ios: "mic.fill", android: "mic", web: "mic" } as any}
+                size={23}
+                tintColor="#FFF"
+                style={styles.actionIcon}
+              />}
+            </View>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Enviar mensagem"
+              disabled={!chatLiberado || enviando || !texto.trim()}
+              onPress={enviar}
+              style={({ pressed }) => [
+                styles.composerButton,
+                styles.sendButton,
+                (!chatLiberado || enviando || !texto.trim()) &&
+                  styles.sendButtonDisabled,
+                pressed && styles.pressed,
+              ]}
+            >
+              <SymbolView
+                name={{ ios: "paperplane.fill", android: "send", web: "send" } as any}
+                size={23}
+                tintColor="#FFF"
+                style={styles.actionIcon}
+              />
+            </Pressable>
+          )}
         </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gravando ? "Parar e enviar áudio" : "Gravar áudio"}
-          disabled={!chatLiberado || enviandoAudio}
-          onPress={alternarAudio}
-          style={[styles.audioButton, gravando && styles.sendButton, (!chatLiberado || enviandoAudio) && styles.disabled]}
-        >
-          <SymbolView
-            name={(gravando
-              ? { ios: "stop.fill", android: "stop", web: "stop" }
-              : { ios: "mic.fill", android: "mic", web: "mic" }) as any}
-            size={23}
-            tintColor="#FFF"
-            style={styles.sendIcon}
-          />
-        </Pressable>
-
-        <Pressable
-          accessibilityLabel="Enviar mensagem"
-          disabled={!chatLiberado || enviando || !texto.trim()}
-          onPress={enviar}
-          style={({ pressed }) => [
-            styles.sendButton,
-            (!chatLiberado || enviando || !texto.trim()) &&
-              styles.sendButtonDisabled,
-            pressed && styles.pressed,
-          ]}
-        >
-          <SymbolView
-            name={{ ios: "paperplane.fill", android: "send", web: "send" } as any}
-            size={25}
-            tintColor="#FFF"
-            style={styles.sendIcon}
-          />
-        </Pressable>
       </View>
 
       <Modal visible={dialogo !== null} transparent animationType="fade"
-        onRequestClose={() => { if (!transferindoCreditos) setDialogo(null); }}>
+        onRequestClose={() => { if (!transferindoCreditos && !presenteEmEnvio) setDialogo(null); }}>
         <KeyboardAvoidingView style={styles.dialogBackdrop} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          {dialogo === "opcoes" ? <View style={styles.dialog}>
+          {dialogo === "presentes" ? <GiftPicker
+            gifts={presentes.map((item) => ({ ...item, imagemUrl: absoluteAsset(item.imagemUrl) }))}
+            balance={saldoCreditos} enabled={chatLiberado} busy={!!presenteEmEnvio}
+            loading={carregandoPresentes} loadError={erroPresentes}
+            onClose={() => setDialogo(null)} onRetry={() => { void carregarCatalogoPresentes(); }}
+            onSend={enviarPresenteChat}
+          /> : dialogo === "atalhos" ? <View style={styles.dialog}>
+            <Text style={styles.bubbleText}>Mais ações</Text>
+            <View style={styles.shortcutsGrid}>
+              <Tool
+                label="Foto"
+                color="#E51D43"
+                icon={{ ios: "camera.fill", android: "photo_camera", web: "photo_camera" }}
+                onPress={() => { setDialogo(null); void tirarFoto(); }}
+                disabled={!chatLiberado || enviandoMidia}
+              />
+              <Tool
+                label="Galeria"
+                color="#7C37E8"
+                icon={{ ios: "photo.fill", android: "photo_library", web: "photo_library" }}
+                onPress={() => { setDialogo(null); void selecionarFoto(); }}
+                disabled={!chatLiberado || enviandoMidia}
+              />
+              <Tool
+                label="Vídeo"
+                color="#9A6A00"
+                icon={{ ios: "video.fill", android: "videocam", web: "videocam" }}
+                onPress={() => { setDialogo(null); void abrirVideochamada(); }}
+              />
+              <Tool
+                label="Comprar créditos"
+                color="#087D52"
+                icon={{ ios: "wallet.bifold.fill", android: "wallet", web: "wallet" }}
+                onPress={() => { setDialogo(null); router.push("/creditos"); }}
+              />
+            </View>
+            <Pressable accessibilityRole="button" onPress={() => setDialogo(null)}>
+              <Text style={styles.bubbleText}>Fechar</Text>
+            </Pressable>
+          </View> : dialogo === "opcoes" ? <View style={styles.dialog}>
             <Text style={styles.bubbleText}>Opções da conversa</Text>
-            <View style={styles.dialogActions}>
+            <View style={[styles.dialogActions, styles.dialogTools]}>
               <Tool label="Enviar créditos" color="#087D52"
                 icon={{ ios: "wallet.bifold.fill", android: "wallet", web: "wallet" }}
                 onPress={() => { setDialogo("creditos"); }} />
@@ -1042,7 +1048,7 @@ export default function Chat() {
           </View> : null}
         </KeyboardAvoidingView>
       </Modal>
-    </KeyboardAvoidingView>
+    </ChatKeyboardAvoidingView>
   );
 }
 
@@ -1092,9 +1098,8 @@ function Tool({
       <View style={[styles.toolIcon, { borderColor: color, backgroundColor: `${color}33` }]}>
         <SymbolView
           name={icon as any}
-          size={27}
+          size={22}
           tintColor={color === "#9A6A00" ? "#F5D060" : "#FFF"}
-          style={styles.toolSymbol}
         />
       </View>
       <Text style={styles.toolLabel}>{label}</Text>
@@ -1103,6 +1108,10 @@ function Tool({
 }
 
 const styles = StyleSheet.create({
+  recordingBar: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  recordingDot: { color: RED_BRIGHT, fontSize: 13 },
+  recordingTime: { color: "#FFF", fontSize: 14, fontVariant: ["tabular-nums"] },
+  recordingHint: { color: "#B9B1A6", fontSize: 11, flex: 1 },
   container: {
     flex: 1,
     backgroundColor: "#000",
@@ -1150,15 +1159,12 @@ const styles = StyleSheet.create({
   },
 
   chatHeader: {
-    minHeight: 104,
+    minHeight: 68,
     paddingHorizontal: 12,
-    paddingTop: Platform.OS === "web" ? 10 : 16,
-    paddingBottom: 10,
+    paddingVertical: 4,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#030303",
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(232,190,90,0.34)",
   },
   headerBack: {
     width: 36,
@@ -1294,15 +1300,7 @@ const styles = StyleSheet.create({
     marginTop: -5,
   },
 
-  creditStrip: {
-    minHeight: 47,
-    backgroundColor: "#030303",
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(232,190,90,0.24)",
-    alignItems: "flex-end",
-    justifyContent: "center",
-    paddingHorizontal: 13,
-  },
+  headerCreditContainer: { marginRight: 12 },
   creditBadge: {
     height: 35,
     borderRadius: 18,
@@ -1342,7 +1340,7 @@ const styles = StyleSheet.create({
 
   dateWrap: {
     alignItems: "center",
-    paddingVertical: 10,
+    paddingVertical: 2,
     backgroundColor: "#000",
   },
   dateChip: {
@@ -1363,8 +1361,10 @@ const styles = StyleSheet.create({
   messageList: { flex: 1, minHeight: 0 },
   dialogBackdrop: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "#0009" },
   dialog: { width: "90%", maxWidth: 370, padding: 20, gap: 14, borderRadius: 18, borderWidth: 1, borderColor: GOLD, backgroundColor: "#110D0B" },
+  dialogTools: { alignItems: "flex-start" },
   dialogActions: { flexDirection: "row", justifyContent: "space-around", alignItems: "center" },
-  audioButton: { width: 42, height: 42, borderRadius: 21, backgroundColor: "#24344D", alignItems: "center", justifyContent: "center" },
+  audioButton: { backgroundColor: "#24344D" },
+  shortcutButton: { backgroundColor: "#17120B" },
   messages: {
     paddingHorizontal: 14,
     paddingBottom: 14,
@@ -1425,8 +1425,9 @@ const styles = StyleSheet.create({
     color: "#B69CA1",
     fontSize: 8.5,
   },
+  checksRead: { color: "#53C5F5" },
   checks: {
-    color: "#E93B59",
+    color: "#A7A0A0",
     fontSize: 10,
     fontWeight: "900",
   },
@@ -1572,87 +1573,21 @@ const styles = StyleSheet.create({
     height: 17,
   },
 
-  giftsStrip: {
-    minHeight: 121,
-    backgroundColor: "#050302",
-    borderTopWidth: 1,
-    borderTopColor: "rgba(232,190,90,0.42)",
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(232,190,90,0.24)",
-  },
-  giftsContent: {
-    paddingHorizontal: 9,
-    paddingVertical: 8,
-    gap: 7,
-  },
-  giftItem: {
-    width: 71,
-    alignItems: "center",
-  },
-  giftImageFrame: {
-    width: 65,
-    height: 65,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(232,190,90,0.48)",
-    backgroundColor: "#100C08",
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  giftImage: {
-    width: 58,
-    height: 58,
-  },
-  giftCostRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 4,
-    gap: 2,
-  },
-  giftDiamond: {
-    width: 12,
-    height: 12,
-  },
-  giftCost: {
-    color: "#F2C961",
-    fontSize: 9.5,
-    fontWeight: "900",
-  },
-  giftName: {
-    width: 68,
-    color: "#C9C2BD",
-    fontSize: 8.5,
-    textAlign: "center",
-    marginTop: 2,
-  },
+  chatControls: { flexShrink: 0 },
 
-  toolsStrip: {
-    minHeight: 103,
-    backgroundColor: "#030303",
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(232,190,90,0.20)",
-  },
-  toolsContent: {
-    paddingHorizontal: 9,
-    paddingVertical: 9,
-    gap: 10,
-  },
+
+  shortcutsGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-around", gap: 8 },
   tool: {
-    width: 61,
+    width: 53,
     alignItems: "center",
   },
   toolIcon: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1.3,
     alignItems: "center",
     justifyContent: "center",
-  },
-  toolSymbol: {
-    width: 29,
-    height: 29,
   },
   toolLabel: {
     color: "#D8D0CB",
@@ -1663,13 +1598,14 @@ const styles = StyleSheet.create({
   },
 
   composer: {
+    flexShrink: 0,
     minHeight: 72,
     backgroundColor: "#030303",
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 10,
     paddingVertical: 8,
-    gap: 8,
+    gap: 6,
   },
   inputWrap: {
     flex: 1,
@@ -1680,23 +1616,25 @@ const styles = StyleSheet.create({
     backgroundColor: "#0D0C0B",
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 13,
-  },
-  smileIcon: {
-    width: 24,
-    height: 24,
-    marginRight: 7,
+    paddingHorizontal: 8,
   },
   input: {
     flex: 1,
+    minWidth: 0,
     color: "#FFF",
     fontSize: 13,
     paddingVertical: 0,
   },
+  actionIcon: { width: 24, height: 24 },
+  composerButton: {
+    width: 42,
+    height: 42,
+    flexShrink: 0,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   sendButton: {
-    width: 53,
-    height: 53,
-    borderRadius: 27,
     backgroundColor: "#D00A2C",
     borderWidth: 1,
     borderColor: "#FF3152",
@@ -1709,10 +1647,6 @@ const styles = StyleSheet.create({
   },
   sendButtonDisabled: {
     opacity: 0.40,
-  },
-  sendIcon: {
-    width: 27,
-    height: 27,
   },
 
   disabled: {

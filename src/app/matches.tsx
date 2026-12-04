@@ -1,7 +1,7 @@
 import { SymbolView } from "expo-symbols";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -15,7 +15,7 @@ import {
 import { DPBottomNav } from "../components/ui/dp-bottom-nav";
 import { AppHeader, DP_SERIF, LuxuryScreen } from "../components/ui/dp-luxury";
 import { DP } from "../constants/dp-theme";
-import { buscarMatches } from "../services/matches";
+import { buscarCurtidos, buscarMatches } from "../services/matches";
 
 type MatchItem = {
   id: string | number;
@@ -68,24 +68,33 @@ function localizacao(perfil: MatchItem["outro"] extends { perfil?: infer P } ? P
 }
 
 export default function Matches() {
+  const requestId = useRef(0);
+  const [aba, setAba] = useState<"matches" | "curtidos">("matches");
+  const [erro, setErro] = useState("");
   const [matches, setMatches] = useState<MatchItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busca, setBusca] = useState("");
 
-  useEffect(() => {
-    carregar();
-  }, []);
+  useFocusEffect(useCallback(() => {
+    void carregar();
+    return () => { requestId.current += 1; };
+  }, [aba]));
 
   async function carregar() {
+    const currentRequest = ++requestId.current;
     try {
       setLoading(true);
-      const data = await buscarMatches();
+      setErro("");
+      const data = await (aba === "curtidos" ? buscarCurtidos() : buscarMatches());
+      if (requestId.current !== currentRequest) return;
       setMatches(Array.isArray(data) ? data : []);
     } catch (error) {
+      if (requestId.current !== currentRequest) return;
       console.log("Erro ao carregar matches:", error);
       setMatches([]);
+      setErro("Não foi possível carregar. Toque para tentar novamente.");
     } finally {
-      setLoading(false);
+      if (requestId.current === currentRequest) setLoading(false);
     }
   }
 
@@ -133,8 +142,8 @@ export default function Matches() {
 
         <View style={styles.headingRow}>
           <View style={styles.headingCopy}>
-            <Text style={styles.title}>Seus Matches</Text>
-            <Text style={styles.subtitle}>Pessoas que também escolheram você.</Text>
+            <Text style={styles.title}>{aba === "curtidos" ? "Pessoas que curti" : "Seus Matches"}</Text>
+            <Text style={styles.subtitle}>{aba === "curtidos" ? "Reencontre os perfis que você curtiu." : "Pessoas que também escolheram você."}</Text>
           </View>
 
           <View style={styles.countGlow}>
@@ -144,6 +153,14 @@ export default function Matches() {
           </View>
         </View>
 
+        <View style={{ flexDirection: "row", gap: 12, marginBottom: 12 }}>
+          {([ ["matches", "Matches"], ["curtidos", "Curtidos"] ] as const).map(([value, label]) => (
+            <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: aba === value }} onPress={() => setAba(value)} style={[styles.chatButton, { flex: 1, opacity: aba === value ? 1 : 0.55 }]}>
+              <Text style={{ color: "#FFF", textAlign: "center" }}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {erro ? <Pressable onPress={carregar}><Text style={{ color: "#FF9494" }}>{erro}</Text></Pressable> : null}
         <View style={styles.searchWrap}>
           <SymbolView
             name={{ ios: "magnifyingglass", android: "search", web: "search" } as any}
@@ -165,7 +182,7 @@ export default function Matches() {
         {loading ? (
           <View style={styles.loading}>
             <ActivityIndicator size="small" color={DP.colors.gold} />
-            <Text style={styles.loadingText}>Carregando seus matches...</Text>
+            <Text style={styles.loadingText}>{aba === "curtidos" ? "Carregando curtidos..." : "Carregando matches..."}</Text>
           </View>
         ) : (
           <FlatList
@@ -272,12 +289,12 @@ export default function Matches() {
                   />
                 </View>
                 <Text style={styles.emptyTitle}>
-                  {busca ? "Nenhum match encontrado" : "Seus novos matches aparecerão aqui"}
+                  {aba === "curtidos" ? "Nenhum perfil curtido encontrado" : busca ? "Nenhum match encontrado" : "Seus novos matches aparecerão aqui"}
                 </Text>
                 <Text style={styles.emptyText}>
                   {busca
                     ? "Tente buscar por outro nome ou cidade."
-                    : "Quando o interesse acontecer dos dois lados, a conexão ficará disponível nesta tela."}
+                    : aba === "curtidos" ? "Os perfis que você curtir no Descobrir aparecerão aqui." : "Quando o interesse acontecer dos dois lados, a conexão ficará disponível nesta tela."}
                 </Text>
               </View>
             }

@@ -1,0 +1,88 @@
+export type AudioPhase = "idle" | "preparing" | "recording" | "sending" | "canceling";
+type Dependencies = {
+  permission: () => Promise<boolean>;
+  mode: (recording: boolean) => Promise<void>;
+  prepare: () => Promise<void>;
+  record: () => void;
+  stop: () => Promise<void>;
+  duration: () => number;
+  uri: () => string | null;
+  active: (conversationId: string) => boolean;
+  discard: (uri: string) => void;
+  send: (conversationId: string, uri: string, durationSeconds: number) => Promise<void>;
+  state: (phase: AudioPhase) => void;
+  error: (error: unknown) => void;
+};
+
+// One gesture owns one recording, including asynchronous permission/prepare.
+export function createHoldAudio(deps: Dependencies) {
+  let phase: AudioPhase = "idle";
+  let held = false;
+  let canceled = false;
+  let prepared = false;
+  let conversationId = "";
+  const state = (next: AudioPhase) => { phase = next; deps.state(next); };
+  const discard = () => { const uri = deps.uri(); if (uri) { try { deps.discard(uri); } catch {} } };
+  async function reset() {
+    await deps.mode(false).catch(() => {});
+    prepared = false;
+    held = false;
+    state("idle");
+  }
+  async function press(id: string) {
+    if (phase !== "idle" || !deps.active(id)) return;
+    conversationId = id;
+    held = true;
+    canceled = false;
+    state("preparing");
+    let recordingStarted = false;
+    try {
+      if (!await deps.permission()) throw new Error("Permita o acesso ao microfone para gravar.");
+      if (!held || !deps.active(id)) return;
+      await deps.mode(true);
+      if (!held || !deps.active(id)) return;
+      await deps.prepare();
+      prepared = true;
+      if (!held || !deps.active(id)) return;
+      deps.record();
+      recordingStarted = true;
+      state("recording");
+    } catch (error) {
+      if (!canceled) deps.error(error);
+    } finally {
+      if (!recordingStarted) {
+        if (prepared) { await deps.stop().catch(() => {}); discard(); }
+        await reset();
+      }
+    }
+  }
+  async function finish(cancel: boolean) {
+    if (phase !== "preparing" && phase !== "recording") return;
+    held = false;
+    canceled ||= cancel;
+    if (phase === "preparing") { canceled = true; return; }
+    if (phase !== "recording") return;
+    state(canceled ? "canceling" : "sending");
+    try {
+      const duration = deps.duration();
+      await deps.stop();
+      prepared = false;
+      if (canceled || !deps.active(conversationId)) { discard(); return; }
+      const uri = deps.uri();
+      if (!uri || duration < 500) { discard(); throw new Error("Áudio muito curto. Segure o microfone por pelo menos meio segundo."); }
+      await deps.send(conversationId, uri, Math.max(1, Math.round(duration / 1000)));
+      discard();
+    } catch (error) {
+      if (!canceled) deps.error(error);
+    } finally {
+      if (prepared) await deps.stop().catch(() => {});
+      await reset();
+    }
+  }
+  return { press, release: () => finish(false), cancel: () => finish(true), get phase() { return phase; } };
+}
+
+export function formatRecordingTime(milliseconds: number) {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
