@@ -502,7 +502,7 @@ export default function Layout() {
         options={{
           drawerItemStyle: { display: "none" },
           headerShown: true,
-          title: "Videochamada",
+          title: "Chamada privada",
           headerStyle: { backgroundColor: "#050505" },
           headerTintColor: "#F2CD70",
           headerTitleStyle: { color: "#FFF", fontWeight: "800" },

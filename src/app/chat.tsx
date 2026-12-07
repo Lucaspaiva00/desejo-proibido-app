@@ -1,3 +1,4 @@
+import { chatMessageText, isPrivateCallMessage } from "../services/privateCall";
 import {
   AudioModule,
   RecordingPresets,
@@ -668,6 +669,8 @@ export default function Chat() {
           </Pressable>
 
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Iniciar chamada privada"
             onPress={abrirVideochamada}
             style={({ pressed }) => [
               styles.headerRound,
@@ -826,14 +829,15 @@ export default function Chat() {
                 sistema && styles.systemBubble,
               ]}
             >
-              <Text
-                style={[
-                  styles.bubbleText,
-                  sistema && styles.systemBubbleText,
-                ]}
-              >
-                {item.textoExibido || item.texto || ""}
-              </Text>
+              {isPrivateCallMessage(item) ? <View style={styles.privateCallNotice}>
+                <View style={styles.privateCallIcon}>
+                  <SymbolView name={{ ios: "video.fill", android: "videocam", web: "videocam" } as any}
+                    size={18} tintColor={GOLD} style={styles.actionIcon} />
+                </View>
+                <Text style={[styles.bubbleText, styles.systemBubbleText, { flexShrink: 1 }]}>{chatMessageText(item)}</Text>
+              </View> : <Text style={[styles.bubbleText, sistema && styles.systemBubbleText]}>
+                {chatMessageText(item)}
+              </Text>}
 
               <View style={styles.bubbleMeta}>
                 <Text style={styles.messageTime}>{time}</Text>
@@ -1010,7 +1014,7 @@ export default function Chat() {
                 disabled={!chatLiberado || enviandoMidia}
               />
               <Tool
-                label="Vídeo"
+                label="Chamada privada"
                 color="#9A6A00"
                 icon={{ ios: "video.fill", android: "videocam", web: "videocam" }}
                 onPress={() => { setDialogo(null); void abrirVideochamada(); }}
@@ -1114,6 +1118,8 @@ function Tool({
 }
 
 const styles = StyleSheet.create({
+  privateCallNotice: { flexDirection: "row", alignItems: "center", gap: 8 },
+  privateCallIcon: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "#211B0D" },
   dialogHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   dialogClose: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   dialogCloseText: { color: GOLD, fontSize: 24 },

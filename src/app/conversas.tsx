@@ -1,3 +1,4 @@
+import { chatMessageText } from "../services/privateCall";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -58,7 +59,7 @@ export default function Conversas() {
   }
 
   function ultimaMensagem(item: any) {
-    return item?.ultimaMensagem?.textoExibido || item?.ultimaMensagem?.texto || "Sem mensagens ainda";
+    return chatMessageText(item?.ultimaMensagem) || "Sem mensagens ainda";
   }
 
   const lista = useMemo(() => {

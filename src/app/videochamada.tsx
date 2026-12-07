@@ -49,9 +49,9 @@ export default function Videochamada() {
     <StatusBar style="light" />
     {!ended && remote ? <View style={StyleSheet.absoluteFill}><CallVideo stream={remote} /></View> : <View style={styles.center}>
       {!['idle', 'ended', 'error'].includes(phase) ? <ActivityIndicator color="#E8BE5A" size="large" /> : null}
-      <Text style={styles.title}>Videochamada</Text>
-      <Text style={styles.text}>{message || ({ idle: 'Ative sua câmera e microfone para iniciar.', preparing: 'Preparando câmera e microfone…', ringing: 'Chamando… aguardando a outra pessoa.', connecting: 'Conectando áudio e vídeo…', connected: 'Conectado' } as any)[phase]}</Text>
-      {phase === 'idle' ? <><Text style={styles.text}>10 créditos/minuto, cobrados de quem liga após conectar.</Text><Pressable accessibilityRole="button" style={styles.accept} onPress={start}><Text style={styles.label}>Iniciar videochamada</Text></Pressable></> : null}
+      <Text style={styles.title}>Chamada privada</Text>
+      <Text style={styles.text}>{message || ({ idle: 'Vídeo entre você e a outra pessoa. Ative câmera e microfone para iniciar.', preparing: 'Preparando câmera e microfone…', ringing: 'Chamando… aguardando a outra pessoa.', connecting: 'Conectando áudio e vídeo…', connected: 'Conectado' } as any)[phase]}</Text>
+      {phase === 'idle' ? <><Text style={styles.text}>10 créditos/minuto, cobrados de quem liga após conectar.</Text><Pressable accessibilityRole="button" style={styles.accept} onPress={start}><Text style={styles.label}>Iniciar chamada privada</Text></Pressable></> : null}
     </View>}
     {!ended && local ? <View style={styles.preview}><CallVideo stream={local} mirror /></View> : null}
     {phase === 'connected' ? <View style={styles.timer}><Text style={styles.label}>{formatRecordingTime(seconds)}</Text></View> : null}
