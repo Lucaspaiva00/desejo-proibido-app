@@ -1,4 +1,4 @@
-import * as Location from "expo-location";
+import { currentLocation } from "../services/currentLocation";
 import DestinationMap from "../components/location/DestinationMap";
 import { recentDestinations, selectDestination, SearchDestination } from "../services/searchPreferences";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -149,6 +149,7 @@ export default function Feed() {
   const navigation = useNavigation<any>();
   const { preview, preferencias } = useLocalSearchParams<{ preview?: string; preferencias?: string }>();
   const preferenciasSalvas = useRef<FeedFilterState | null>(null);
+  const [preferenciasProntas, setPreferenciasProntas] = useState(false);
   const preferenceKey = useRef<string | null>(null);
   const feedRequest = useRef(0);
   const previewAtivo = String(preview || "") === "1";
@@ -176,6 +177,11 @@ export default function Feed() {
   const [localizandoDestino, setLocalizandoDestino] = useState(false);
   const [destinos, setDestinos] = useState<SearchDestination[]>([]);
   const [mapaAberto, setMapaAberto] = useState(false);
+  const [localizandoAtual, setLocalizandoAtual] = useState(false);
+  const consultaLocalAtual = useRef(false);
+  const filtrosAbertosRef = useRef(false);
+  const filtroSession = useRef(0);
+  const modoRequest = useRef(0);
   const [erroFiltros, setErroFiltros] = useState("");
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
 
@@ -184,11 +190,11 @@ export default function Feed() {
   }, [previewAtivo]);
 
   useEffect(() => {
-    if (preferencias === "1" && !loading) {
+    if (preferencias === "1" && preferenciasProntas) {
       abrirFiltros();
       router.setParams({ preferencias: "" });
     }
-  }, [preferencias, loading]);
+  }, [preferencias, preferenciasProntas]);
 
   async function inicializar() {
     const perfil = await carregarResumo();
@@ -205,6 +211,7 @@ export default function Feed() {
     preferenciasSalvas.current = iniciais;
     setFiltros(iniciais);
     setFiltrosDraft(iniciais);
+    setPreferenciasProntas(true);
     await carregar(iniciais, perfil, "Descobrir");
   }
 
@@ -477,6 +484,7 @@ export default function Feed() {
   }
 
   async function mudarModo(novoModo: typeof modo) {
+    const request = ++modoRequest.current;
     let next = { ...filtros };
 
     if (novoModo === "Descobrir") {
@@ -485,9 +493,8 @@ export default function Feed() {
       setFiltrosDraft(next);
     } else if (novoModo === "Perto de você") {
       try {
-        const permission = await Location.requestForegroundPermissionsAsync();
-        if (!permission.granted) throw new Error('Permita a localização ou escolha um destino nos filtros.');
-        const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const { coords } = await currentLocation();
+        if (request !== modoRequest.current) return;
         next = selectDestination(next, { destino: 'Minha localização', latitude: coords.latitude, longitude: coords.longitude });
       } catch (error: any) { Alert.alert('Localização', error.message); return; }
       setFiltros(next);
@@ -507,7 +514,7 @@ export default function Feed() {
     setLocalizandoDestino(true);
     setErroFiltros("");
     try {
-      const result = await api.get('/busca/destinos', { headers: await authHeader(), params: { q: destinoBusca.trim() } });
+      const result = await api.get('/busca/destinos', { headers: await authHeader(), params: { q: destinoBusca.trim() }, timeout: 10000 });
       const locais = result.data?.data || [];
       setDestinos(locais);
       if (!locais.length) setErroFiltros("Destino não encontrado. Informe cidade e país.");
@@ -525,20 +532,32 @@ export default function Feed() {
   }
 
   async function usarLocalAtual() {
+    if (consultaLocalAtual.current) return;
+    consultaLocalAtual.current = true;
+    const session = filtroSession.current;
+    setLocalizandoAtual(true);
+    setErroFiltros('');
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (!permission.granted) throw new Error('Permita a localização ou escolha uma cidade no mapa.');
-      const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      escolherDestino({ destino: 'Minha localização', latitude: coords.latitude, longitude: coords.longitude });
-    } catch (error: any) { setErroFiltros(error.message || 'Localização indisponível.'); }
+      const { coords } = await currentLocation();
+      if (filtrosAbertosRef.current && session === filtroSession.current) escolherDestino({ destino: 'Minha localização', latitude: coords.latitude, longitude: coords.longitude });
+    } catch (error: any) { if (filtrosAbertosRef.current && session === filtroSession.current) setErroFiltros(error.message || 'Localização indisponível.'); }
+    finally { consultaLocalAtual.current = false; setLocalizandoAtual(false); }
+  }
+
+  function fecharFiltros() {
+    ++filtroSession.current;
+    filtrosAbertosRef.current = false;
+    setFiltrosAbertos(false);
   }
 
   function abrirFiltros() {
+    ++filtroSession.current;
     setErroFiltros("");
     setDestinos([]);
     setDestinoBusca("");
     setMapaAberto(false);
     setFiltrosDraft({ ...filtros });
+    filtrosAbertosRef.current = true;
     setFiltrosAbertos(true);
   }
 
@@ -558,7 +577,7 @@ export default function Feed() {
     }
     preferenciasSalvas.current = next;
     setFiltros(next);
-    setFiltrosAbertos(false);
+    fecharFiltros();
     await carregar(next, meuPerfil, modo);
   }
 
@@ -575,7 +594,7 @@ export default function Feed() {
     setFiltros(next);
     setFiltrosDraft(next);
     setModo("Descobrir");
-    setFiltrosAbertos(false);
+    fecharFiltros();
     await carregar(next, meuPerfil, "Descobrir");
   }
 
@@ -615,7 +634,7 @@ export default function Feed() {
 
   const cardOnline = !!usuario && (previewAtivo || onlineIds.has(String(usuario.id)));
 
-  if (loading) {
+  if (loading && !filtrosAbertos) {
     return (
       <LuxuryScreen>
         <StatusBar style="light" />
@@ -773,9 +792,9 @@ export default function Feed() {
         visible={filtrosAbertos}
         transparent
         animationType="slide"
-        onRequestClose={() => setFiltrosAbertos(false)}
+        onRequestClose={fecharFiltros}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setFiltrosAbertos(false)}>
+        <Pressable style={styles.modalBackdrop} onPress={fecharFiltros}>
           <Pressable style={styles.filterSheet} onPress={() => {}}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
@@ -783,7 +802,7 @@ export default function Feed() {
                 <Text style={styles.filterSheetEyebrow}>DESCOBRIR</Text>
                 <Text style={styles.filterSheetTitle}>Preferências de busca</Text>
               </View>
-              <Pressable style={styles.sheetClose} onPress={() => setFiltrosAbertos(false)}>
+              <Pressable style={styles.sheetClose} onPress={fecharFiltros}>
                 <Icon name={ICONS.close} size={21} color="#D8D0CB" />
               </Pressable>
             </View>
@@ -814,7 +833,7 @@ export default function Feed() {
               ))}
               <View style={styles.optionRow}>
                 <Pressable accessibilityRole="button" style={styles.optionChip} onPress={() => setMapaAberto(old => !old)}><Text style={styles.optionChipText}>{mapaAberto ? 'Ocultar mapa' : 'Escolher no mapa'}</Text></Pressable>
-                <Pressable accessibilityRole="button" style={styles.optionChip} onPress={usarLocalAtual}><Text style={styles.optionChipText}>Minha localização</Text></Pressable>
+                <Pressable accessibilityRole="button" style={styles.optionChip} disabled={localizandoAtual} accessibilityState={{ busy: localizandoAtual }} onPress={usarLocalAtual}><Text style={styles.optionChipText}>{localizandoAtual ? 'Localizando...' : 'Minha localização'}</Text></Pressable>
               </View>
               {mapaAberto && <DestinationMap latitude={filtrosDraft.latitude ?? undefined} longitude={filtrosDraft.longitude ?? undefined} raioKm={filtrosDraft.raioKm ?? 50} onSelect={(latitude, longitude) => escolherDestino({ latitude, longitude, destino: `Destino no mapa (${latitude.toFixed(2)}, ${longitude.toFixed(2)})` })} />}
               {!!filtrosDraft.destinosRecentes?.length && <Text style={styles.filterGroupLabel}>DESTINOS RECENTES</Text>}
@@ -835,7 +854,7 @@ export default function Feed() {
                   <Pressable
                     key={item}
                     onPress={() => {
-                      setFiltrosAbertos(false);
+                      fecharFiltros();
                       mudarModo(item);
                     }}
                     style={[styles.optionChip, modo === item && styles.optionChipActive]}
