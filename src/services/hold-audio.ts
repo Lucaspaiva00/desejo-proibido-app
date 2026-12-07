@@ -6,6 +6,7 @@ type Dependencies = {
   record: () => void;
   stop: () => Promise<void>;
   duration: () => number;
+  now?: () => number;
   uri: () => string | null;
   active: (conversationId: string) => boolean;
   discard: (uri: string) => void;
@@ -20,6 +21,8 @@ export function createHoldAudio(deps: Dependencies) {
   let held = false;
   let canceled = false;
   let prepared = false;
+  let startedAt = 0;
+  const now = deps.now || Date.now;
   let conversationId = "";
   const state = (next: AudioPhase) => { phase = next; deps.state(next); };
   const discard = () => { const uri = deps.uri(); if (uri) { try { deps.discard(uri); } catch {} } };
@@ -45,6 +48,7 @@ export function createHoldAudio(deps: Dependencies) {
       prepared = true;
       if (!held || !deps.active(id)) return;
       deps.record();
+      startedAt = now();
       recordingStarted = true;
       state("recording");
     } catch (error) {
@@ -64,7 +68,10 @@ export function createHoldAudio(deps: Dependencies) {
     if (phase !== "recording") return;
     state(canceled ? "canceling" : "sending");
     try {
-      const duration = deps.duration();
+      // Native recorder status can lag behind the finger release. The elapsed
+      // capture time also works before the first native status update arrives.
+      const reported = Number(deps.duration());
+      const duration = Math.max(Number.isFinite(reported) ? reported : 0, now() - startedAt);
       await deps.stop();
       prepared = false;
       if (canceled || !deps.active(conversationId)) { discard(); return; }

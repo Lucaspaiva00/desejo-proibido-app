@@ -117,7 +117,7 @@ export default function Chat() {
       conversaEmFoco.current = false;
       void controleAudio.current?.cancel();
     };
-  }, [gravador]));
+  }, []));
 
   const [meuId, setMeuId] = useState("");
   const [loading, setLoading] = useState(true);
@@ -547,7 +547,7 @@ export default function Chat() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") void controleAudio.current?.cancel();
+      if (state === "background") void controleAudio.current?.cancel();
     });
     const onHidden = () => { if (document.hidden) void controleAudio.current?.cancel(); };
     if (Platform.OS === "web") document.addEventListener("visibilitychange", onHidden);
@@ -898,31 +898,34 @@ export default function Chat() {
             <SymbolView name={{ ios: "gift.fill", android: "redeem", web: "redeem" } as any} size={22} tintColor={GOLD} style={styles.actionIcon} />
           </Pressable>
           <View style={styles.inputWrap}>
+            <TextInput
+              key="message-input"
+              value={texto}
+              onChangeText={setTexto}
+              editable={chatLiberado && !gravando && !preparandoAudio && !enviandoAudio}
+              placeholder={editandoId ? "Editando mensagem..." : "Digite uma mensagem..."}
+              placeholderTextColor="#77716D"
+              style={[styles.input, (gravando || preparandoAudio || enviandoAudio) && { display: "none" }]}
+              submitBehavior="submit"
+              returnKeyType="send"
+              onSubmitEditing={() => { if (!gravando && !enviandoAudio) void enviar(); }}
+            />
             {gravando || preparandoAudio || enviandoAudio ? (
-              <View style={styles.recordingBar} accessibilityLiveRegion="polite">
+              <View pointerEvents="none" style={styles.recordingBar} accessibilityLiveRegion="polite">
                 <Text style={styles.recordingDot}>●</Text>
                 <Text style={styles.recordingTime}>{preparandoAudio ? "0:00" : formatRecordingTime(estadoGravador.durationMillis)}</Text>
                 <Text numberOfLines={1} style={styles.recordingHint}>{preparandoAudio ? "Preparando..." : enviandoAudio ? "Finalizando..." : "‹ Deslize para cancelar"}</Text>
               </View>
-            ) : <TextInput
-              value={texto}
-              onChangeText={setTexto}
-              editable={chatLiberado}
-              placeholder={
-                editandoId ? "Editando mensagem..." : "Digite uma mensagem..."
-              }
-              placeholderTextColor="#77716D"
-              style={styles.input}
-              submitBehavior="submit"
-              returnKeyType="send"
-              onSubmitEditing={() => { if (!gravando && !enviandoAudio) void enviar(); }}
-            />}
+            ) : null}
           </View>
 
           {gravando || preparandoAudio || enviandoAudio || !texto.trim() ? (
             <View
+              key="audio-recorder"
+              collapsable={false}
               accessibilityRole="button"
               accessibilityLabel="Segure para gravar áudio; arraste para a esquerda para cancelar"
+              onStartShouldSetResponderCapture={() => chatLiberado && !enviandoAudio && !preparandoAudio}
               accessibilityState={{ disabled: !chatLiberado || enviandoAudio }}
               onStartShouldSetResponder={() => chatLiberado && !enviandoAudio && !preparandoAudio}
               onResponderGrant={(event) => {
@@ -942,12 +945,12 @@ export default function Chat() {
               }}
               style={[styles.composerButton, styles.audioButton, gravando && styles.sendButton, (!chatLiberado || enviandoAudio) && styles.disabled]}
             >
-              {preparandoAudio || enviandoAudio ? <ActivityIndicator size="small" color="#FFF" /> : <SymbolView
+              <View pointerEvents="none">{preparandoAudio || enviandoAudio ? <ActivityIndicator size="small" color="#FFF" /> : <SymbolView
                 name={{ ios: "mic.fill", android: "mic", web: "mic" } as any}
                 size={23}
                 tintColor="#FFF"
                 style={styles.actionIcon}
-              />}
+              />}</View>
             </View>
           ) : (
             <Pressable
@@ -984,7 +987,13 @@ export default function Chat() {
             onClose={() => setDialogo(null)} onRetry={() => { void carregarCatalogoPresentes(); }}
             onSend={enviarPresenteChat}
           /> : dialogo === "atalhos" ? <View style={styles.dialog}>
-            <Text style={styles.bubbleText}>Mais ações</Text>
+            <View style={styles.dialogHeader}>
+              <Text style={styles.bubbleText}>Mais ações</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Fechar mais ações" hitSlop={8}
+                onPress={() => setDialogo(null)} style={styles.dialogClose}>
+                <Text style={styles.dialogCloseText}>✕</Text>
+              </Pressable>
+            </View>
             <View style={styles.shortcutsGrid}>
               <Tool
                 label="Foto"
@@ -1013,9 +1022,6 @@ export default function Chat() {
                 onPress={() => { setDialogo(null); router.push("/creditos"); }}
               />
             </View>
-            <Pressable accessibilityRole="button" onPress={() => setDialogo(null)}>
-              <Text style={styles.bubbleText}>Fechar</Text>
-            </Pressable>
           </View> : dialogo === "opcoes" ? <View style={styles.dialog}>
             <Text style={styles.bubbleText}>Opções da conversa</Text>
             <View style={[styles.dialogActions, styles.dialogTools]}>
@@ -1108,6 +1114,9 @@ function Tool({
 }
 
 const styles = StyleSheet.create({
+  dialogHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  dialogClose: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  dialogCloseText: { color: GOLD, fontSize: 24 },
   recordingBar: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
   recordingDot: { color: RED_BRIGHT, fontSize: 13 },
   recordingTime: { color: "#FFF", fontSize: 14, fontVariant: ["tabular-nums"] },
