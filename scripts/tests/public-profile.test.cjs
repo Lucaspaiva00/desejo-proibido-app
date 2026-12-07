@@ -1,0 +1,38 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
+const React = require('react'), Renderer = require('react-test-renderer');
+global.IS_REACT_ACT_ENVIRONMENT = true;
+test('perfil acompanha o id da rota e descarta respostas antigas e falhas', async () => {
+  let id = 'ton'; const requests = [];
+  const native = Object.fromEntries(['ActivityIndicator','FlatList','Image','Pressable','ScrollView','Text','View'].map(k => [k,k]));
+  native.StyleSheet = { create: x => x };
+  const code = ts.transpileModule(fs.readFileSync('src/app/usuario.tsx','utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const ctx = { exports: {}, require: name => {
+    if (name === 'expo-router') return { router: { back(){} }, useLocalSearchParams: () => ({ id }) };
+    if (name === 'react-native') return native;
+    if (name === 'react-native-safe-area-context') return { SafeAreaView: 'SafeAreaView' };
+    if (name.endsWith('/usuarios')) return { buscarPerfilPublico: requested => new Promise((resolve,reject) => requests.push({ requested,resolve,reject })) };
+    if (name.endsWith('/dp-luxury')) return { LuxuryScreen:'LuxuryScreen',LuxuryBrand:'LuxuryBrand' };
+    if (name.endsWith('/dp-bottom-nav')) return { DPBottomNav:'DPBottomNav' };
+    if (name.endsWith('/dp-theme')) return { DP:{ colors:{gold:'gold'} } };
+    return require(name);
+  } };
+  vm.runInNewContext(code,ctx); const Component = ctx.exports.default;
+  let view;
+  const render = async next => { id = next; await Renderer.act(async () => { if(view)view.update(React.createElement(Component));else view=Renderer.create(React.createElement(Component)); }); };
+  const visible = () => view.root.findAllByType('Text').map(node => node.children.filter(x => typeof x === 'string').join('')).join(' ');
+  await render('ton'); await render('monique');
+  await Renderer.act(async () => requests[1].resolve({ id:'monique',perfil:{nome:'Monique'} }));
+  assert.match(visible(), /Monique/);
+  await Renderer.act(async () => requests[0].resolve({ id:'ton',perfil:{nome:'Ton silva'} }));
+  assert.match(visible(), /Monique/); assert.doesNotMatch(visible(), /Ton silva/);
+  await render('ton'); assert.doesNotMatch(visible(), /Monique/);
+  await Renderer.act(async () => requests[2].reject(new Error('offline')));
+  assert.match(visible(), /Perfil não encontrado/); assert.doesNotMatch(visible(), /Monique/);
+  await render(['outro']);
+  await Renderer.act(async () => requests[3].resolve({ id:'outra',perfil:{nome:'Errada'} }));
+  assert.doesNotMatch(visible(), /Errada/);
+  await render(undefined); assert.match(visible(), /Perfil não encontrado/);
+  await Renderer.act(async () => view.unmount());
+});

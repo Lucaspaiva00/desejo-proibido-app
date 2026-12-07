@@ -35,6 +35,7 @@ import {
 import {
   KeyboardAvoidingView as NativeKeyboardAvoidingView,
 } from "react-native-keyboard-controller";
+import { bloquearUsuario } from "../services/feed";
 import { buscarUsuarioLogado } from "../services/auth";
 import { api } from "../services/api";
 import { presentearCreditos } from "../services/carteira";
@@ -174,6 +175,9 @@ export default function Chat() {
   const [presenteEmEnvio, setPresenteEmEnvio] = useState<string | null>(null);
 
   useEffect(() => {
+    setOutroDetalhes(null);
+    setConversaAtual(null);
+    setDialogo(null);
     setMensagens([]);
     mensagensVisiveis.current = [];
     iniciar();
@@ -209,7 +213,10 @@ export default function Chat() {
     return { Authorization: `Bearer ${token}` };
   }
 
+  const inicioConsulta = useRef(0);
+
   async function iniciar() {
+    const consulta = ++inicioConsulta.current;
     if (!conversaIdParam) {
       setLoading(false);
       return;
@@ -224,6 +231,7 @@ export default function Chat() {
         carregarCatalogoPresentes(),
       ]);
 
+      if (consulta !== inicioConsulta.current || conversaAtualId.current !== conversaIdParam) return;
       usuarioAtualId.current = String(usuario?.id || "");
       setMeuId(usuarioAtualId.current);
       setPresentes(Array.isArray(listaPresentes) ? listaPresentes : []);
@@ -235,7 +243,7 @@ export default function Chat() {
       setConversaAtual(conversa || null);
 
       if (conversa) {
-        carregarOutroUsuario(conversa);
+        carregarOutroUsuario(conversa, consulta);
       }
 
       await Promise.all([
@@ -243,21 +251,22 @@ export default function Chat() {
         carregarMensagens(conversaIdParam),
       ]);
     } catch (error) {
+      if (consulta !== inicioConsulta.current || conversaAtualId.current !== conversaIdParam) return;
       console.log("Erro ao iniciar chat:", error);
       Alert.alert("Erro", "Não foi possível carregar a conversa.");
     } finally {
-      setLoading(false);
+      if (consulta === inicioConsulta.current && conversaAtualId.current === conversaIdParam) setLoading(false);
     }
   }
 
-  async function carregarOutroUsuario(conversa: any) {
+  async function carregarOutroUsuario(conversa: any, consulta: number) {
     const outroId = conversa?.outroUsuarioId || conversa?.outro?.id;
     if (!outroId) return;
 
     try {
       const headers = await authHeader();
       const { data } = await api.get(`/usuarios/${outroId}`, { headers });
-      setOutroDetalhes(data || null);
+      if (consulta === inicioConsulta.current && conversaAtualId.current === String(conversa.id) && String(data?.id) === String(outroId)) setOutroDetalhes(data);
     } catch (error) {
       console.log("Não foi possível carregar detalhes do usuário:", error);
     }
@@ -514,7 +523,24 @@ export default function Chat() {
 
   function abrirPerfil() {
     const id = conversaAtual?.outroUsuarioId || conversaAtual?.outro?.id;
-    if (id) router.push(`/usuario?id=${id}`);
+    if (id && String(conversaAtual?.id) === conversaIdParam) router.push(`/usuario?id=${encodeURIComponent(String(id))}`);
+  }
+
+  function confirmarBloqueio() {
+    const id = conversaAtual?.outroUsuarioId || conversaAtual?.outro?.id;
+    if (!id || String(conversaAtual?.id) !== conversaIdParam) return;
+    setDialogo(null);
+    Alert.alert("Bloquear usuário", "Deseja bloquear esta pessoa?", [
+      { text: "Cancelar", style: "cancel" },
+      { text: "Bloquear", style: "destructive", onPress: async () => {
+        try {
+          await bloquearUsuario(String(id));
+          if (conversaAtualId.current === conversaIdParam) router.replace("/conversas");
+        } catch (error: any) {
+          Alert.alert("Não foi possível bloquear", error?.response?.data?.erro || "Tente novamente.");
+        }
+      } },
+    ]);
   }
 
   function audioController() {
@@ -1035,6 +1061,9 @@ export default function Chat() {
               <Tool label="Ver perfil" color="#9A6A00"
                 icon={{ ios: "person.crop.circle", android: "person", web: "person" }}
                 onPress={() => { setDialogo(null); abrirPerfil(); }} />
+              <Tool label="Bloquear usuário" color="#A11730"
+                icon={{ ios: "hand.raised.fill", android: "block", web: "block" }}
+                onPress={confirmarBloqueio} />
               <Tool label="Cancelar" color="#34363C"
                 icon={{ ios: "xmark", android: "close", web: "close" }}
                 onPress={() => setDialogo(null)} />

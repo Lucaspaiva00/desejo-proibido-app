@@ -24,22 +24,30 @@ export default function Usuario() {
   const [loading, setLoading] = useState(true);
   const [aba, setAba] = useState<Aba>("CONTEUDO");
 
-  async function carregar() {
-    try {
-      const data = await buscarPerfilPublico(String(id));
-      setPerfil(data);
-    } catch (err) {
-      console.log(err);
-    } finally {
-      setLoading(false);
-    }
-  }
+  const perfilId = Array.isArray(id) ? id[0] : id;
+  const [carregadoId, setCarregadoId] = useState<string | undefined>();
 
   useEffect(() => {
-    carregar();
-  }, []);
+    let ativo = true;
+    setPerfil(null);
+    setLoading(true);
+    setAba("CONTEUDO");
+    setCarregadoId(undefined);
+    async function carregar() {
+      try {
+        const data = perfilId ? await buscarPerfilPublico(perfilId) : null;
+        if (ativo) setPerfil(data && String(data.id) === perfilId ? data : null);
+      } catch (err) {
+        if (ativo) setPerfil(null);
+      } finally {
+        if (ativo) { setCarregadoId(perfilId); setLoading(false); }
+      }
+    }
+    void carregar();
+    return () => { ativo = false; };
+  }, [perfilId]);
 
-  if (loading) {
+  if (loading || carregadoId !== perfilId) {
     return (
       <LuxuryScreen>
         <View style={styles.loading}><ActivityIndicator size="large" color={DP.colors.gold} /></View>

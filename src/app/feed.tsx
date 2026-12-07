@@ -794,8 +794,9 @@ export default function Feed() {
         animationType="slide"
         onRequestClose={fecharFiltros}
       >
-        <Pressable style={styles.modalBackdrop} onPress={fecharFiltros}>
-          <Pressable style={styles.filterSheet} onPress={() => {}}>
+        <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={fecharFiltros} accessibilityLabel="Fechar filtros" />
+          <View style={styles.filterSheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <View>
@@ -870,7 +871,7 @@ export default function Feed() {
                 {[
                   ["cidade", "Minha cidade"],
                   ["estado", "Meu estado"],
-                  ["qualquer", "Qualquer lugar"],
+                  ["qualquer", "Global"],
                 ].map(([value, label]) => (
                   <Pressable
                     key={value}
@@ -975,8 +976,8 @@ export default function Feed() {
                 <Icon name={ICONS.check} size={20} color="#FFF" />
               </Pressable>
             </View>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
 
       <DPBottomNav />
