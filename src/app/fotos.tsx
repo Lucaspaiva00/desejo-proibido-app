@@ -336,34 +336,36 @@ function PhotoCard({
     >
       <Image
         source={{ uri: item.url }}
-        resizeMode="cover"
+        resizeMode="contain"
         style={styles.photo}
       />
 
-      <View pointerEvents="none" style={styles.photoShade} />
+      <View style={styles.photoControls}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Opções da foto"
+          onPress={onMenu}
+          hitSlop={8}
+          style={({ pressed }) => [
+            styles.moreButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.moreText}>•••</Text>
+        </Pressable>
 
-      <Pressable
-        onPress={onMenu}
-        hitSlop={8}
-        style={({ pressed }) => [
-          styles.moreButton,
-          pressed && styles.pressed,
-        ]}
-      >
-        <Text style={styles.moreText}>•••</Text>
-      </Pressable>
-
-      {principal ? (
-        <View style={styles.principalBadge}>
-          <SymbolView
-            name={{ ios: "crown.fill", android: "workspace_premium", web: "workspace_premium" } as any}
-            size={18}
-            tintColor="#211400"
-            style={styles.principalIcon}
-          />
-          <Text style={styles.principalText}>Principal</Text>
-        </View>
-      ) : null}
+        {principal ? (
+          <View style={styles.principalBadge}>
+            <SymbolView
+              name={{ ios: "crown.fill", android: "workspace_premium", web: "workspace_premium" } as any}
+              size={18}
+              tintColor="#211400"
+              style={styles.principalIcon}
+            />
+            <Text style={styles.principalText}>Principal</Text>
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -520,23 +522,23 @@ const styles = StyleSheet.create({
   },
   photo: {
     width: "100%",
-    height: "100%",
+    flex: 1,
+    minHeight: 0,
   },
-  photoShade: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 100,
-    backgroundColor: "rgba(0,0,0,0.25)",
+  photoControls: {
+    minHeight: 48,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 4,
+    backgroundColor: "#111",
   },
 
   moreButton: {
-    position: "absolute",
-    right: 10,
-    top: 10,
-    width: 42,
-    height: 42,
+    width: 36,
+    height: 36,
     borderRadius: 21,
     backgroundColor: "rgba(10,10,10,0.74)",
     borderWidth: 1,
@@ -553,16 +555,14 @@ const styles = StyleSheet.create({
   },
 
   principalBadge: {
-    position: "absolute",
-    left: 12,
-    bottom: 14,
-    minHeight: 39,
+    minHeight: 30,
+    flexShrink: 1,
     borderRadius: 12,
     backgroundColor: "#E7B84C",
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    paddingHorizontal: 12,
+    gap: 3,
+    paddingHorizontal: 5,
   },
   principalIcon: {
     width: 19,
@@ -570,7 +570,7 @@ const styles = StyleSheet.create({
   },
   principalText: {
     color: "#211400",
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "800",
   },
 
