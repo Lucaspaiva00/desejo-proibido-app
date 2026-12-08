@@ -12,6 +12,7 @@ import {
 import { DPBottomNav } from "../components/ui/dp-bottom-nav";
 import { AppHeader, DP_SERIF, Eyebrow, LuxuryScreen } from "../components/ui/dp-luxury";
 import { DP } from "../constants/dp-theme";
+import { checkoutErrorMessage, checkoutUrl } from "../services/checkout";
 import { criarCheckout, listarPacotes } from "../services/pagamentos";
 
 export default function Creditos() {
@@ -36,13 +37,14 @@ export default function Creditos() {
   }, []);
 
   async function comprar(packId: string) {
+    if (comprando) return;
     try {
       setComprando(packId);
       const checkout = await criarCheckout(packId);
-      await WebBrowser.openBrowserAsync(checkout.initPoint);
+      await WebBrowser.openBrowserAsync(checkoutUrl(checkout));
     } catch (error) {
       console.log(error);
-      Alert.alert("Erro", "Não foi possível iniciar a compra");
+      Alert.alert("Compra de créditos", checkoutErrorMessage(error));
     } finally {
       setComprando("");
     }
@@ -80,7 +82,7 @@ export default function Creditos() {
                 </Text>
               </View>
               <Pressable
-                disabled={comprando === item.id}
+                disabled={!!comprando}
                 onPress={() => comprar(item.id)}
                 style={({ pressed }) => [styles.button, pressed && styles.pressed, comprando === item.id && styles.disabled]}
               >

@@ -858,7 +858,7 @@ export default function Chat() {
               {isPrivateCallMessage(item) ? <View style={styles.privateCallNotice}>
                 <View style={styles.privateCallIcon}>
                   <SymbolView name={{ ios: "video.fill", android: "videocam", web: "videocam" } as any}
-                    size={18} tintColor={GOLD} style={styles.actionIcon} />
+                    size={18} tintColor={GOLD} style={styles.privateCallCamera} />
                 </View>
                 <Text style={[styles.bubbleText, styles.systemBubbleText, { flexShrink: 1 }]}>{chatMessageText(item)}</Text>
               </View> : <Text style={[styles.bubbleText, sistema && styles.systemBubbleText]}>
@@ -1148,6 +1148,7 @@ function Tool({
 
 const styles = StyleSheet.create({
   privateCallNotice: { flexDirection: "row", alignItems: "center", gap: 8 },
+  privateCallCamera: { width: 18, height: 18 },
   privateCallIcon: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "#211B0D" },
   dialogHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   dialogClose: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },

@@ -1,0 +1,40 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript');
+const React = require('react'), Renderer = require('react-test-renderer');
+global.IS_REACT_ACT_ENVIRONMENT = true;
+test('menu de foto preserva seleção, confirmação de exclusão e troca de principal', async () => {
+  const writes = [], alerts = [];
+  const photos = [{id:'first',url:'one',principal:true},{id:'second',url:'two',principal:false}];
+  const api = { get: async () => ({data:photos}), patch: async (...args) => writes.push(['patch',...args]), delete: async (...args) => writes.push(['delete',...args]) };
+  const native = Object.fromEntries(['ActivityIndicator','Image','Modal','Pressable','ScrollView','Text','View'].map(k => [k,k]));
+  native.StyleSheet = {create:x=>x,absoluteFill:{}}; native.Alert = {alert:(...args)=>alerts.push(args)};
+  const code = ts.transpileModule(fs.readFileSync('src/app/fotos.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+  const ctx = {exports:{},require:name=>{
+    if(name==='react-native')return native;
+    if(name==='expo-image-picker')return {};
+    if(name==='expo-symbols')return {SymbolView:'SymbolView'};
+    if(name.endsWith('/dp-bottom-nav'))return {DPBottomNav:'DPBottomNav'};
+    if(name.endsWith('/dp-luxury'))return {LuxuryScreen:'LuxuryScreen',AppHeader:'AppHeader'};
+    if(name.endsWith('/dp-theme'))return {DP:{colors:{gold:'gold'}}};
+    if(name.endsWith('/api'))return {api};
+    if(name.endsWith('/auth'))return {obterToken:async()=>'test'};
+    return require(name);
+  }};
+  vm.runInNewContext(code,ctx); let view;
+  await Renderer.act(async()=>{view=Renderer.create(React.createElement(ctx.exports.default));});
+  const pressText = async text => {
+    const node=view.root.findAllByType('Pressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes(text)));
+    assert.ok(node,text); await Renderer.act(async()=>node.props.onPress());
+  };
+  const open = async index => Renderer.act(async()=>view.root.findAllByType('Pressable').filter(n=>n.props.accessibilityLabel==='Opções da foto')[index].props.onPress());
+  await open(1); assert.equal(view.root.findByType('Modal').props.visible,true);
+  await pressText('Remover foto'); assert.equal(writes.length,0);
+  await pressText('Cancelar'); assert.equal(writes.length,0);
+  await open(1); await pressText('Definir como principal');
+  assert.equal(writes[0][0],'patch'); assert.equal(writes[0][1],'/fotos/second/principal');
+  await open(0); await pressText('Remover foto'); await pressText('Confirmar remoção');
+  assert.equal(writes[1][0],'delete'); assert.equal(writes[1][1],'/fotos/first');
+  assert.equal(view.root.findByType('Modal').props.visible,false); assert.equal(alerts.length,0);
+  await Renderer.act(async()=>view.unmount());
+});
