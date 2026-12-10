@@ -25,7 +25,7 @@
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize",
       "package": "com.desejoproibido.app",
-      "versionCode": 12
+      "versionCode": 13
     },
     "web": {
       "output": "static",
