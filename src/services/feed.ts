@@ -88,3 +88,8 @@ export async function consumirRetornoFeed(perfilId?: string) {
 
   return data;
 }
+
+export async function retirarCurtida(usuarioId: string) {
+  const { data } = await api.delete(`/curtidas/${encodeURIComponent(usuarioId)}`, { headers: await authHeader() });
+  return data;
+}

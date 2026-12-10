@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -52,11 +52,14 @@ export default function CriadoraScreen() {
   const [mostrarSaque, setMostrarSaque] = useState(false);
   const [aba, setAba] = useState<"PENDENTES" | "DISPONIVEIS" | "SAQUES">("DISPONIVEIS");
 
+  const consultaEmCurso = useRef(false);
   const carregar = useCallback(async () => {
+    if (consultaEmCurso.current) return;
+    consultaEmCurso.current = true;
     try {
       setErro("");
-      setAcessoRestrito(false);
       const s = await statusCriadora();
+      setAcessoRestrito(false);
       setStatus(s);
 
       if (s.creatorStatus !== "NAO_SOLICITADO" || s.elegivelParaSolicitar) {
@@ -81,6 +84,7 @@ export default function CriadoraScreen() {
       ));
       setErro(apiErrorMessage(e, "Não foi possível carregar a Área da Criadora."));
     } finally {
+      consultaEmCurso.current = false;
       setLoading(false);
     }
   }, []);

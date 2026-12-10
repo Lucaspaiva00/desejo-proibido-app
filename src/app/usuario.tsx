@@ -2,6 +2,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Image,
   Pressable,
@@ -14,6 +15,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { DPBottomNav } from "../components/ui/dp-bottom-nav";
 import { DP_SERIF, LuxuryBrand, LuxuryScreen } from "../components/ui/dp-luxury";
 import { DP } from "../constants/dp-theme";
+import { ActionDialog } from "../components/ui/action-dialog";
+import { bloquearUsuario, curtirUsuario, retirarCurtida } from "../services/feed";
 import { buscarPerfilPublico } from "../services/usuarios";
 
 type Aba = "CONTEUDO" | "SOBRE" | "FOTOS";
@@ -24,11 +27,27 @@ export default function Usuario() {
   const [loading, setLoading] = useState(true);
   const [aba, setAba] = useState<Aba>("CONTEUDO");
 
+  const [menu, setMenu] = useState<"" | "opcoes" | "bloquear" | "retirar">("");
+  const [ocupado, setOcupado] = useState(false);
+  async function agir(acao: "curtir" | "retirar" | "bloquear") {
+    if (!perfilId || ocupado) return;
+    setOcupado(true);
+    const alvo = perfilId;
+    try {
+      await (acao === "bloquear" ? bloquearUsuario(alvo) : acao === "retirar" ? retirarCurtida(alvo) : curtirUsuario(alvo));
+      setMenu("");
+      if (acao === "bloquear") router.back();
+      else Alert.alert("Perfil", acao === "retirar" ? "Curtida retirada." : "Curtida enviada.");
+    } catch (error: any) { Alert.alert("Não foi possível concluir", error?.response?.data?.erro || "Tente novamente."); }
+    finally { setOcupado(false); }
+  }
+
   const perfilId = Array.isArray(id) ? id[0] : id;
   const [carregadoId, setCarregadoId] = useState<string | undefined>();
 
   useEffect(() => {
     let ativo = true;
+    setMenu("");
     setPerfil(null);
     setLoading(true);
     setAba("CONTEUDO");
@@ -82,7 +101,7 @@ export default function Usuario() {
             <Text style={styles.headerButtonText}>‹</Text>
           </Pressable>
           <LuxuryBrand compact centered />
-          <Pressable style={styles.headerButton}>
+          <Pressable style={styles.headerButton} accessibilityRole="button" accessibilityLabel="Opções do perfil" onPress={() => setMenu("opcoes")}>
             <Text style={styles.more}>⋮</Text>
           </Pressable>
         </View>
@@ -161,6 +180,17 @@ export default function Usuario() {
           )}
         </ScrollView>
       </SafeAreaView>
+      <ActionDialog visible={!!menu} title={menu === "opcoes" ? "Opções do perfil" : menu === "bloquear" ? "Bloquear usuário" : "Retirar curtida"}
+        description={menu === "bloquear" ? "Deseja bloquear esta pessoa?" : menu === "retirar" ? "Deseja retirar sua curtida? As mensagens existentes serão preservadas." : undefined}
+        busy={ocupado} onClose={() => setMenu("")} actions={menu === "opcoes" ? [
+          { label: "Curtir perfil", onPress: () => void agir("curtir") },
+          { label: "Retirar curtida", onPress: () => setMenu("retirar") },
+          { label: "Bloquear usuário", destructive: true, onPress: () => setMenu("bloquear") },
+          { label: "Cancelar", onPress: () => setMenu("") },
+        ] : [
+          { label: menu === "bloquear" ? "Bloquear" : "Retirar curtida", destructive: true, onPress: () => void agir(menu === "bloquear" ? "bloquear" : "retirar") },
+          { label: "Cancelar", onPress: () => setMenu("") },
+        ]} />
       <DPBottomNav />
     </LuxuryScreen>
   );

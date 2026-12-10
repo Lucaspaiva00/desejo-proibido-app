@@ -1,3 +1,4 @@
+import { ActionDialog } from "../components/ui/action-dialog";
 import { chatMessageText, isPrivateCallMessage } from "../services/privateCall";
 import {
   AudioModule,
@@ -526,21 +527,24 @@ export default function Chat() {
     if (id && String(conversaAtual?.id) === conversaIdParam) router.push(`/usuario?id=${encodeURIComponent(String(id))}`);
   }
 
+  const [bloqueioId, setBloqueioId] = useState("");
+  const [bloqueando, setBloqueando] = useState(false);
   function confirmarBloqueio() {
     const id = conversaAtual?.outroUsuarioId || conversaAtual?.outro?.id;
     if (!id || String(conversaAtual?.id) !== conversaIdParam) return;
     setDialogo(null);
-    Alert.alert("Bloquear usuário", "Deseja bloquear esta pessoa?", [
-      { text: "Cancelar", style: "cancel" },
-      { text: "Bloquear", style: "destructive", onPress: async () => {
-        try {
-          await bloquearUsuario(String(id));
-          if (conversaAtualId.current === conversaIdParam) router.replace("/conversas");
-        } catch (error: any) {
-          Alert.alert("Não foi possível bloquear", error?.response?.data?.erro || "Tente novamente.");
-        }
-      } },
-    ]);
+    setBloqueioId(String(id));
+  }
+  async function executarBloqueio() {
+    if (!bloqueioId || bloqueando) return;
+    setBloqueando(true);
+    try {
+      await bloquearUsuario(bloqueioId);
+      setBloqueioId("");
+      if (conversaAtualId.current === conversaIdParam) router.replace("/conversas");
+    } catch (error: any) {
+      Alert.alert("Não foi possível bloquear", error?.response?.data?.erro || "Tente novamente.");
+    } finally { setBloqueando(false); }
   }
 
   function audioController() {
@@ -1087,6 +1091,10 @@ export default function Chat() {
           </View> : null}
         </KeyboardAvoidingView>
       </Modal>
+      <ActionDialog visible={!!bloqueioId} title="Bloquear usuário" description="Deseja bloquear esta pessoa?" busy={bloqueando} onClose={() => setBloqueioId("")} actions={[
+        { label: "Bloquear", destructive: true, onPress: () => void executarBloqueio() },
+        { label: "Cancelar", onPress: () => setBloqueioId("") },
+      ]} />
     </ChatKeyboardAvoidingView>
   );
 }

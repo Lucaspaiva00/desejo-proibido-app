@@ -56,3 +56,14 @@ test('WebView mantém documento e sincroniza seleção mais recente quando mapa 
   webview.props.onMessage({ nativeEvent: { data: JSON.stringify({ type: 'destination', latitude: 5, longitude: 6 }) } });
   assert.deepEqual(chosen, [5, 6]);
 });
+
+test('foco explícito recentraliza mesmo quando coordenadas não mudam', () => {
+  const f = fixture();
+  f.update({ ...mapState(1, 2, 50), focusKey: 1 });
+  assert.equal(f.calls.pans.length, 1);
+  f.update({ ...mapState(1, 2, 50), focusKey: 1 });
+  assert.equal(f.calls.pans.length, 1);
+  f.update({ ...mapState(1, 2, 50), focusKey: 2 });
+  assert.equal(f.calls.pans.length, 2);
+  assert.equal(f.calls.views, 1);
+});
