@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { MapProps } from './DestinationMap';
 import { mapDocument, mapState } from './mapDocument';
-export default function DestinationMap({ latitude, longitude, raioKm, onSelect }: MapProps) {
+export default function DestinationMap({ latitude, longitude, raioKm, onSelect, focusKey = 0 }: MapProps) {
   const ref = useRef<HTMLIFrameElement>(null);
-  const state = useRef(mapState(latitude, longitude, raioKm));
-  state.current = mapState(latitude, longitude, raioKm);
+  const state = useRef({ ...mapState(latitude, longitude, raioKm), focusKey });
+  state.current = { ...mapState(latitude, longitude, raioKm), focusKey };
   const html = useMemo(() => mapDocument(latitude, longitude, raioKm, latitude != null), []);
   const sync = () => ref.current?.contentWindow?.postMessage(JSON.stringify(state.current), '*');
-  useEffect(() => { sync(); }, [latitude, longitude, raioKm]);
+  useEffect(() => { sync(); }, [latitude, longitude, raioKm, focusKey]);
   useEffect(() => {
     const listener = (event: MessageEvent) => {
       if (event.source !== ref.current?.contentWindow) return;

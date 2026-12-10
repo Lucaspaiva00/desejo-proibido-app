@@ -4,13 +4,15 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 const React = require('react'), Renderer = require('react-test-renderer');
 global.IS_REACT_ACT_ENVIRONMENT = true;
 test('perfil acompanha o id da rota e descarta respostas antigas e falhas', async () => {
-  let id = 'ton'; const requests = [];
+  let id = 'ton'; const requests = [], actions = [];
   const native = Object.fromEntries(['ActivityIndicator','FlatList','Image','Pressable','ScrollView','Text','View'].map(k => [k,k]));
-  native.StyleSheet = { create: x => x };
+  native.StyleSheet = { create: x => x }; native.Alert = {alert(){}};
   const code = ts.transpileModule(fs.readFileSync('src/app/usuario.tsx','utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const ctx = { exports: {}, require: name => {
     if (name === 'expo-router') return { router: { back(){} }, useLocalSearchParams: () => ({ id }) };
     if (name === 'react-native') return native;
+    if (name.endsWith('/action-dialog')) return { ActionDialog: 'ActionDialog' };
+    if (name.endsWith('/feed')) return { curtirUsuario: async id => actions.push(['curtir',id]), retirarCurtida: async id => actions.push(['retirar',id]), bloquearUsuario: async id => actions.push(['bloquear',id]) };
     if (name === 'react-native-safe-area-context') return { SafeAreaView: 'SafeAreaView' };
     if (name.endsWith('/usuarios')) return { buscarPerfilPublico: requested => new Promise((resolve,reject) => requests.push({ requested,resolve,reject })) };
     if (name.endsWith('/dp-luxury')) return { LuxuryScreen:'LuxuryScreen',LuxuryBrand:'LuxuryBrand' };
@@ -25,6 +27,12 @@ test('perfil acompanha o id da rota e descarta respostas antigas e falhas', asyn
   await render('ton'); await render('monique');
   await Renderer.act(async () => requests[1].resolve({ id:'monique',perfil:{nome:'Monique'} }));
   assert.match(visible(), /Monique/);
+  const openMenu = async () => Renderer.act(async () => view.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel === 'Opções do perfil').props.onPress());
+  const action = async label => Renderer.act(async () => view.root.findByType('ActionDialog').props.actions.find(a=>a.label===label).onPress());
+  await openMenu(); await action('Retirar curtida'); assert.equal(actions.length,0);
+  await action('Cancelar'); assert.equal(actions.length,0);
+  await openMenu(); await action('Curtir perfil'); assert.equal(actions[0][1],'monique');
+  await openMenu(); await action('Retirar curtida'); await action('Retirar curtida'); assert.equal(actions[1][1],'monique');
   await Renderer.act(async () => requests[0].resolve({ id:'ton',perfil:{nome:'Ton silva'} }));
   assert.match(visible(), /Monique/); assert.doesNotMatch(visible(), /Ton silva/);
   await render('ton'); assert.doesNotMatch(visible(), /Monique/);
