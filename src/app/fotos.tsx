@@ -5,6 +5,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,6 +24,9 @@ export default function Fotos() {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [fotos, setFotos] = useState<any[]>([]);
+  const [fotoMenu, setFotoMenu] = useState<any>(null);
+  const [confirmandoRemocao, setConfirmandoRemocao] = useState(false);
+  const [alterandoFoto, setAlterandoFoto] = useState(false);
 
   useEffect(() => {
     carregarFotos();
@@ -113,8 +117,10 @@ export default function Fotos() {
       const headers = await authHeader();
       await api.patch(`/fotos/${fotoId}/principal`, {}, { headers });
       await carregarFotos();
+      return true;
     } catch {
       Alert.alert("Erro", "Erro ao definir foto principal.");
+      return false;
     }
   }
 
@@ -123,41 +129,31 @@ export default function Fotos() {
       const headers = await authHeader();
       await api.delete(`/fotos/${fotoId}`, { headers });
       await carregarFotos();
+      return true;
     } catch {
       Alert.alert("Erro", "Erro ao remover foto.");
+      return false;
     }
   }
 
   function abrirMenuFoto(item: any) {
-    const opcoes: any[] = [{ text: "Cancelar", style: "cancel" }];
+    setConfirmandoRemocao(false);
+    setFotoMenu(item);
+  }
 
-    if (!item.principal) {
-      opcoes.push({
-        text: "Definir como principal",
-        onPress: () => definirPrincipal(item.id),
-      });
-    }
+  function fecharMenuFoto() {
+    if (alterandoFoto) return;
+    setFotoMenu(null);
+    setConfirmandoRemocao(false);
+  }
 
-    opcoes.push({
-      text: "Remover foto",
-      style: "destructive",
-      onPress: () => {
-        Alert.alert(
-          "Remover foto",
-          "Deseja realmente remover esta foto?",
-          [
-            { text: "Cancelar", style: "cancel" },
-            {
-              text: "Remover",
-              style: "destructive",
-              onPress: () => removerFoto(item.id),
-            },
-          ]
-        );
-      },
-    });
-
-    Alert.alert("Opções da foto", undefined, opcoes);
+  async function executarAcaoFoto(remover: boolean) {
+    if (!fotoMenu || alterandoFoto) return;
+    setAlterandoFoto(true);
+    try {
+      const sucesso = await (remover ? removerFoto(fotoMenu.id) : definirPrincipal(fotoMenu.id));
+      if (sucesso) { setFotoMenu(null); setConfirmandoRemocao(false); }
+    } finally { setAlterandoFoto(false); }
   }
 
   async function salvarAlteracoes() {
@@ -310,6 +306,35 @@ export default function Fotos() {
         </Pressable>
       </ScrollView>
 
+      <Modal visible={!!fotoMenu} transparent animationType="fade" onRequestClose={fecharMenuFoto}>
+        <View style={styles.menuBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={fecharMenuFoto} accessibilityLabel="Fechar opções da foto" />
+          <View style={styles.photoMenu} accessibilityViewIsModal>
+            <View style={styles.menuHeader}>
+              <SymbolView name={{ ios: "camera.fill", android: "photo_camera", web: "photo_camera" } as any} size={26} tintColor="#FFF" style={styles.menuIcon} />
+              <Text style={styles.menuTitle}>{confirmandoRemocao ? "Remover foto?" : "Opções da foto"}</Text>
+              <Pressable onPress={fecharMenuFoto} disabled={alterandoFoto} accessibilityRole="button" accessibilityLabel="Fechar" style={styles.menuClose}>
+                <Text style={styles.menuCloseText}>×</Text>
+              </Pressable>
+            </View>
+            {confirmandoRemocao ? <Text style={styles.menuDescription}>Deseja realmente remover esta foto da sua galeria?</Text> : null}
+            <Pressable disabled={alterandoFoto} style={styles.menuRow} onPress={() => confirmandoRemocao ? void executarAcaoFoto(true) : setConfirmandoRemocao(true)} accessibilityRole="button">
+              <SymbolView name={{ ios: "trash", android: "delete_outline", web: "delete_outline" } as any} size={26} tintColor="#F12647" style={styles.menuIcon} />
+              <Text style={styles.menuRowText}>{confirmandoRemocao ? "Confirmar remoção" : "Remover foto"}</Text>
+            </Pressable>
+            {!confirmandoRemocao && fotoMenu && !fotoMenu.principal ? <Pressable disabled={alterandoFoto} style={styles.menuRow} onPress={() => void executarAcaoFoto(false)} accessibilityRole="button">
+              <SymbolView name={{ ios: "pencil", android: "edit", web: "edit" } as any} size={26} tintColor="#F12647" style={styles.menuIcon} />
+              <Text style={styles.menuRowText}>Definir como principal</Text>
+            </Pressable> : null}
+            <Pressable disabled={alterandoFoto} style={[styles.menuRow, styles.menuLastRow]} onPress={fecharMenuFoto} accessibilityRole="button">
+              <SymbolView name={{ ios: "nosign", android: "block", web: "block" } as any} size={26} tintColor="#FFF" style={styles.menuIcon} />
+              <Text style={styles.menuRowText}>Cancelar</Text>
+            </Pressable>
+            {alterandoFoto ? <ActivityIndicator color="#E7B84C" style={styles.menuProgress} accessibilityLabel="Atualizando foto" /> : null}
+          </View>
+        </View>
+      </Modal>
+
       <DPBottomNav />
     </LuxuryScreen>
   );
@@ -336,34 +361,36 @@ function PhotoCard({
     >
       <Image
         source={{ uri: item.url }}
-        resizeMode="cover"
+        resizeMode="contain"
         style={styles.photo}
       />
 
-      <View pointerEvents="none" style={styles.photoShade} />
+      <View style={styles.photoControls}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Opções da foto"
+          onPress={onMenu}
+          hitSlop={8}
+          style={({ pressed }) => [
+            styles.moreButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Text style={styles.moreText}>•••</Text>
+        </Pressable>
 
-      <Pressable
-        onPress={onMenu}
-        hitSlop={8}
-        style={({ pressed }) => [
-          styles.moreButton,
-          pressed && styles.pressed,
-        ]}
-      >
-        <Text style={styles.moreText}>•••</Text>
-      </Pressable>
-
-      {principal ? (
-        <View style={styles.principalBadge}>
-          <SymbolView
-            name={{ ios: "crown.fill", android: "workspace_premium", web: "workspace_premium" } as any}
-            size={18}
-            tintColor="#211400"
-            style={styles.principalIcon}
-          />
-          <Text style={styles.principalText}>Principal</Text>
-        </View>
-      ) : null}
+        {principal ? (
+          <View style={styles.principalBadge}>
+            <SymbolView
+              name={{ ios: "crown.fill", android: "workspace_premium", web: "workspace_premium" } as any}
+              size={18}
+              tintColor="#211400"
+              style={styles.principalIcon}
+            />
+            <Text style={styles.principalText}>Principal</Text>
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -412,6 +439,18 @@ function EmptyPhotoCard() {
 }
 
 const styles = StyleSheet.create({
+  menuBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.75)", alignItems: "center", justifyContent: "center", padding: 20 },
+  photoMenu: { width: "100%", maxWidth: 440, borderRadius: 24, borderWidth: 1, borderColor: "#E7B84C", backgroundColor: "#0C0B0A", paddingHorizontal: 18, overflow: "hidden" },
+  menuHeader: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 80, borderBottomWidth: 1, borderBottomColor: "#A90722" },
+  menuIcon: { width: 28, height: 28 },
+  menuTitle: { flex: 1, color: "#FFF", fontSize: 21, fontWeight: "700" },
+  menuClose: { width: 44, height: 44, justifyContent: "center", alignItems: "center" },
+  menuCloseText: { color: "#FFF", fontSize: 34 },
+  menuRow: { flexDirection: "row", gap: 16, alignItems: "center", minHeight: 68, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: "rgba(231,184,76,0.25)" },
+  menuLastRow: { borderBottomWidth: 0 },
+  menuRowText: { color: "#FFF", fontSize: 17, flex: 1 },
+  menuDescription: { color: "#C8C0B8", fontSize: 15, lineHeight: 22, paddingTop: 18 },
+  menuProgress: { marginBottom: 16 },
   screen: {
     backgroundColor: "#020202",
   },
@@ -520,23 +559,23 @@ const styles = StyleSheet.create({
   },
   photo: {
     width: "100%",
-    height: "100%",
+    flex: 1,
+    minHeight: 0,
   },
-  photoShade: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 100,
-    backgroundColor: "rgba(0,0,0,0.25)",
+  photoControls: {
+    minHeight: 48,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 4,
+    backgroundColor: "#111",
   },
 
   moreButton: {
-    position: "absolute",
-    right: 10,
-    top: 10,
-    width: 42,
-    height: 42,
+    width: 36,
+    height: 36,
     borderRadius: 21,
     backgroundColor: "rgba(10,10,10,0.74)",
     borderWidth: 1,
@@ -553,16 +592,14 @@ const styles = StyleSheet.create({
   },
 
   principalBadge: {
-    position: "absolute",
-    left: 12,
-    bottom: 14,
-    minHeight: 39,
+    minHeight: 30,
+    flexShrink: 1,
     borderRadius: 12,
     backgroundColor: "#E7B84C",
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    paddingHorizontal: 12,
+    gap: 3,
+    paddingHorizontal: 5,
   },
   principalIcon: {
     width: 19,
@@ -570,7 +607,7 @@ const styles = StyleSheet.create({
   },
   principalText: {
     color: "#211400",
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "800",
   },
 

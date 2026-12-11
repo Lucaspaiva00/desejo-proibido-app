@@ -1,3 +1,5 @@
+import { ActionDialog } from "../components/ui/action-dialog";
+import { chatMessageText, isPrivateCallMessage } from "../services/privateCall";
 import {
   AudioModule,
   RecordingPresets,
@@ -34,6 +36,7 @@ import {
 import {
   KeyboardAvoidingView as NativeKeyboardAvoidingView,
 } from "react-native-keyboard-controller";
+import { bloquearUsuario } from "../services/feed";
 import { buscarUsuarioLogado } from "../services/auth";
 import { api } from "../services/api";
 import { presentearCreditos } from "../services/carteira";
@@ -117,7 +120,7 @@ export default function Chat() {
       conversaEmFoco.current = false;
       void controleAudio.current?.cancel();
     };
-  }, [gravador]));
+  }, []));
 
   const [meuId, setMeuId] = useState("");
   const [loading, setLoading] = useState(true);
@@ -173,6 +176,9 @@ export default function Chat() {
   const [presenteEmEnvio, setPresenteEmEnvio] = useState<string | null>(null);
 
   useEffect(() => {
+    setOutroDetalhes(null);
+    setConversaAtual(null);
+    setDialogo(null);
     setMensagens([]);
     mensagensVisiveis.current = [];
     iniciar();
@@ -208,7 +214,10 @@ export default function Chat() {
     return { Authorization: `Bearer ${token}` };
   }
 
+  const inicioConsulta = useRef(0);
+
   async function iniciar() {
+    const consulta = ++inicioConsulta.current;
     if (!conversaIdParam) {
       setLoading(false);
       return;
@@ -223,6 +232,7 @@ export default function Chat() {
         carregarCatalogoPresentes(),
       ]);
 
+      if (consulta !== inicioConsulta.current || conversaAtualId.current !== conversaIdParam) return;
       usuarioAtualId.current = String(usuario?.id || "");
       setMeuId(usuarioAtualId.current);
       setPresentes(Array.isArray(listaPresentes) ? listaPresentes : []);
@@ -234,7 +244,7 @@ export default function Chat() {
       setConversaAtual(conversa || null);
 
       if (conversa) {
-        carregarOutroUsuario(conversa);
+        carregarOutroUsuario(conversa, consulta);
       }
 
       await Promise.all([
@@ -242,21 +252,22 @@ export default function Chat() {
         carregarMensagens(conversaIdParam),
       ]);
     } catch (error) {
+      if (consulta !== inicioConsulta.current || conversaAtualId.current !== conversaIdParam) return;
       console.log("Erro ao iniciar chat:", error);
       Alert.alert("Erro", "Não foi possível carregar a conversa.");
     } finally {
-      setLoading(false);
+      if (consulta === inicioConsulta.current && conversaAtualId.current === conversaIdParam) setLoading(false);
     }
   }
 
-  async function carregarOutroUsuario(conversa: any) {
+  async function carregarOutroUsuario(conversa: any, consulta: number) {
     const outroId = conversa?.outroUsuarioId || conversa?.outro?.id;
     if (!outroId) return;
 
     try {
       const headers = await authHeader();
       const { data } = await api.get(`/usuarios/${outroId}`, { headers });
-      setOutroDetalhes(data || null);
+      if (consulta === inicioConsulta.current && conversaAtualId.current === String(conversa.id) && String(data?.id) === String(outroId)) setOutroDetalhes(data);
     } catch (error) {
       console.log("Não foi possível carregar detalhes do usuário:", error);
     }
@@ -513,7 +524,27 @@ export default function Chat() {
 
   function abrirPerfil() {
     const id = conversaAtual?.outroUsuarioId || conversaAtual?.outro?.id;
-    if (id) router.push(`/usuario?id=${id}`);
+    if (id && String(conversaAtual?.id) === conversaIdParam) router.push(`/usuario?id=${encodeURIComponent(String(id))}`);
+  }
+
+  const [bloqueioId, setBloqueioId] = useState("");
+  const [bloqueando, setBloqueando] = useState(false);
+  function confirmarBloqueio() {
+    const id = conversaAtual?.outroUsuarioId || conversaAtual?.outro?.id;
+    if (!id || String(conversaAtual?.id) !== conversaIdParam) return;
+    setDialogo(null);
+    setBloqueioId(String(id));
+  }
+  async function executarBloqueio() {
+    if (!bloqueioId || bloqueando) return;
+    setBloqueando(true);
+    try {
+      await bloquearUsuario(bloqueioId);
+      setBloqueioId("");
+      if (conversaAtualId.current === conversaIdParam) router.replace("/conversas");
+    } catch (error: any) {
+      Alert.alert("Não foi possível bloquear", error?.response?.data?.erro || "Tente novamente.");
+    } finally { setBloqueando(false); }
   }
 
   function audioController() {
@@ -547,7 +578,7 @@ export default function Chat() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") void controleAudio.current?.cancel();
+      if (state === "background") void controleAudio.current?.cancel();
     });
     const onHidden = () => { if (document.hidden) void controleAudio.current?.cancel(); };
     if (Platform.OS === "web") document.addEventListener("visibilitychange", onHidden);
@@ -668,6 +699,8 @@ export default function Chat() {
           </Pressable>
 
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Iniciar chamada privada"
             onPress={abrirVideochamada}
             style={({ pressed }) => [
               styles.headerRound,
@@ -826,14 +859,15 @@ export default function Chat() {
                 sistema && styles.systemBubble,
               ]}
             >
-              <Text
-                style={[
-                  styles.bubbleText,
-                  sistema && styles.systemBubbleText,
-                ]}
-              >
-                {item.textoExibido || item.texto || ""}
-              </Text>
+              {isPrivateCallMessage(item) ? <View style={styles.privateCallNotice}>
+                <View style={styles.privateCallIcon}>
+                  <SymbolView name={{ ios: "video.fill", android: "videocam", web: "videocam" } as any}
+                    size={18} tintColor={GOLD} style={styles.privateCallCamera} />
+                </View>
+                <Text style={[styles.bubbleText, styles.systemBubbleText, { flexShrink: 1 }]}>{chatMessageText(item)}</Text>
+              </View> : <Text style={[styles.bubbleText, sistema && styles.systemBubbleText]}>
+                {chatMessageText(item)}
+              </Text>}
 
               <View style={styles.bubbleMeta}>
                 <Text style={styles.messageTime}>{time}</Text>
@@ -898,31 +932,34 @@ export default function Chat() {
             <SymbolView name={{ ios: "gift.fill", android: "redeem", web: "redeem" } as any} size={22} tintColor={GOLD} style={styles.actionIcon} />
           </Pressable>
           <View style={styles.inputWrap}>
+            <TextInput
+              key="message-input"
+              value={texto}
+              onChangeText={setTexto}
+              editable={chatLiberado && !gravando && !preparandoAudio && !enviandoAudio}
+              placeholder={editandoId ? "Editando mensagem..." : "Digite uma mensagem..."}
+              placeholderTextColor="#77716D"
+              style={[styles.input, (gravando || preparandoAudio || enviandoAudio) && { display: "none" }]}
+              submitBehavior="submit"
+              returnKeyType="send"
+              onSubmitEditing={() => { if (!gravando && !enviandoAudio) void enviar(); }}
+            />
             {gravando || preparandoAudio || enviandoAudio ? (
-              <View style={styles.recordingBar} accessibilityLiveRegion="polite">
+              <View pointerEvents="none" style={styles.recordingBar} accessibilityLiveRegion="polite">
                 <Text style={styles.recordingDot}>●</Text>
                 <Text style={styles.recordingTime}>{preparandoAudio ? "0:00" : formatRecordingTime(estadoGravador.durationMillis)}</Text>
                 <Text numberOfLines={1} style={styles.recordingHint}>{preparandoAudio ? "Preparando..." : enviandoAudio ? "Finalizando..." : "‹ Deslize para cancelar"}</Text>
               </View>
-            ) : <TextInput
-              value={texto}
-              onChangeText={setTexto}
-              editable={chatLiberado}
-              placeholder={
-                editandoId ? "Editando mensagem..." : "Digite uma mensagem..."
-              }
-              placeholderTextColor="#77716D"
-              style={styles.input}
-              submitBehavior="submit"
-              returnKeyType="send"
-              onSubmitEditing={() => { if (!gravando && !enviandoAudio) void enviar(); }}
-            />}
+            ) : null}
           </View>
 
           {gravando || preparandoAudio || enviandoAudio || !texto.trim() ? (
             <View
+              key="audio-recorder"
+              collapsable={false}
               accessibilityRole="button"
               accessibilityLabel="Segure para gravar áudio; arraste para a esquerda para cancelar"
+              onStartShouldSetResponderCapture={() => chatLiberado && !enviandoAudio && !preparandoAudio}
               accessibilityState={{ disabled: !chatLiberado || enviandoAudio }}
               onStartShouldSetResponder={() => chatLiberado && !enviandoAudio && !preparandoAudio}
               onResponderGrant={(event) => {
@@ -942,12 +979,12 @@ export default function Chat() {
               }}
               style={[styles.composerButton, styles.audioButton, gravando && styles.sendButton, (!chatLiberado || enviandoAudio) && styles.disabled]}
             >
-              {preparandoAudio || enviandoAudio ? <ActivityIndicator size="small" color="#FFF" /> : <SymbolView
+              <View pointerEvents="none">{preparandoAudio || enviandoAudio ? <ActivityIndicator size="small" color="#FFF" /> : <SymbolView
                 name={{ ios: "mic.fill", android: "mic", web: "mic" } as any}
                 size={23}
                 tintColor="#FFF"
                 style={styles.actionIcon}
-              />}
+              />}</View>
             </View>
           ) : (
             <Pressable
@@ -984,7 +1021,13 @@ export default function Chat() {
             onClose={() => setDialogo(null)} onRetry={() => { void carregarCatalogoPresentes(); }}
             onSend={enviarPresenteChat}
           /> : dialogo === "atalhos" ? <View style={styles.dialog}>
-            <Text style={styles.bubbleText}>Mais ações</Text>
+            <View style={styles.dialogHeader}>
+              <Text style={styles.bubbleText}>Mais ações</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Fechar mais ações" hitSlop={8}
+                onPress={() => setDialogo(null)} style={styles.dialogClose}>
+                <Text style={styles.dialogCloseText}>✕</Text>
+              </Pressable>
+            </View>
             <View style={styles.shortcutsGrid}>
               <Tool
                 label="Foto"
@@ -1001,7 +1044,7 @@ export default function Chat() {
                 disabled={!chatLiberado || enviandoMidia}
               />
               <Tool
-                label="Vídeo"
+                label="Chamada privada"
                 color="#9A6A00"
                 icon={{ ios: "video.fill", android: "videocam", web: "videocam" }}
                 onPress={() => { setDialogo(null); void abrirVideochamada(); }}
@@ -1013,9 +1056,6 @@ export default function Chat() {
                 onPress={() => { setDialogo(null); router.push("/creditos"); }}
               />
             </View>
-            <Pressable accessibilityRole="button" onPress={() => setDialogo(null)}>
-              <Text style={styles.bubbleText}>Fechar</Text>
-            </Pressable>
           </View> : dialogo === "opcoes" ? <View style={styles.dialog}>
             <Text style={styles.bubbleText}>Opções da conversa</Text>
             <View style={[styles.dialogActions, styles.dialogTools]}>
@@ -1025,6 +1065,9 @@ export default function Chat() {
               <Tool label="Ver perfil" color="#9A6A00"
                 icon={{ ios: "person.crop.circle", android: "person", web: "person" }}
                 onPress={() => { setDialogo(null); abrirPerfil(); }} />
+              <Tool label="Bloquear usuário" color="#A11730"
+                icon={{ ios: "hand.raised.fill", android: "block", web: "block" }}
+                onPress={confirmarBloqueio} />
               <Tool label="Cancelar" color="#34363C"
                 icon={{ ios: "xmark", android: "close", web: "close" }}
                 onPress={() => setDialogo(null)} />
@@ -1048,6 +1091,10 @@ export default function Chat() {
           </View> : null}
         </KeyboardAvoidingView>
       </Modal>
+      <ActionDialog visible={!!bloqueioId} title="Bloquear usuário" description="Deseja bloquear esta pessoa?" busy={bloqueando} onClose={() => setBloqueioId("")} actions={[
+        { label: "Bloquear", destructive: true, onPress: () => void executarBloqueio() },
+        { label: "Cancelar", onPress: () => setBloqueioId("") },
+      ]} />
     </ChatKeyboardAvoidingView>
   );
 }
@@ -1108,6 +1155,12 @@ function Tool({
 }
 
 const styles = StyleSheet.create({
+  privateCallNotice: { flexDirection: "row", alignItems: "center", gap: 8 },
+  privateCallCamera: { width: 18, height: 18 },
+  privateCallIcon: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "#211B0D" },
+  dialogHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  dialogClose: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  dialogCloseText: { color: GOLD, fontSize: 24 },
   recordingBar: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
   recordingDot: { color: RED_BRIGHT, fontSize: 13 },
   recordingTime: { color: "#FFF", fontSize: 14, fontVariant: ["tabular-nums"] },

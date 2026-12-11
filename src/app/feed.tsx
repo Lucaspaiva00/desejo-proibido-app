@@ -1,4 +1,4 @@
-import * as Location from "expo-location";
+import { currentLocation } from "../services/currentLocation";
 import DestinationMap from "../components/location/DestinationMap";
 import { recentDestinations, selectDestination, SearchDestination } from "../services/searchPreferences";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -149,6 +149,7 @@ export default function Feed() {
   const navigation = useNavigation<any>();
   const { preview, preferencias } = useLocalSearchParams<{ preview?: string; preferencias?: string }>();
   const preferenciasSalvas = useRef<FeedFilterState | null>(null);
+  const [preferenciasProntas, setPreferenciasProntas] = useState(false);
   const preferenceKey = useRef<string | null>(null);
   const feedRequest = useRef(0);
   const previewAtivo = String(preview || "") === "1";
@@ -176,35 +177,43 @@ export default function Feed() {
   const [localizandoDestino, setLocalizandoDestino] = useState(false);
   const [destinos, setDestinos] = useState<SearchDestination[]>([]);
   const [mapaAberto, setMapaAberto] = useState(false);
+  const [mapFocus, setMapFocus] = useState(0);
+  const destinationRequest = useRef(0);
+  const [salvandoFiltros, setSalvandoFiltros] = useState(false);
+  const [localizandoAtual, setLocalizandoAtual] = useState(false);
+  const consultaLocalAtual = useRef(false);
+  const filtrosAbertosRef = useRef(false);
+  const filtroSession = useRef(0);
+  const modoRequest = useRef(0);
   const [erroFiltros, setErroFiltros] = useState("");
-  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const [filtrosAbertos, setFiltrosAbertos] = useState(preferencias === "1");
 
   useEffect(() => {
     inicializar();
   }, [previewAtivo]);
 
   useEffect(() => {
-    if (preferencias === "1" && !loading) {
+    if (preferencias === "1") {
       abrirFiltros();
       router.setParams({ preferencias: "" });
     }
-  }, [preferencias, loading]);
+  }, [preferencias, preferenciasProntas]);
 
   async function inicializar() {
+    const remotePreferences = previewAtivo ? Promise.resolve(null) : authHeader().then(headers => api.get('/busca/preferencias', { headers })).then(result => result.data).catch(() => null);
     const perfil = await carregarResumo();
     const padrao = defaultFiltersForProfile(perfil);
     const locais = preferenceKey.current
       ? await AsyncStorage.getItem(preferenceKey.current).then((value) => JSON.parse(value || "null")).catch(() => null)
       : null;
     let salvos = locais;
-    if (!previewAtivo) {
-      try { const result = await api.get('/busca/preferencias', { headers: await authHeader() }); salvos = { ...locais, ...result.data }; }
-      catch { /* Cached preferences remain available when the API is offline. */ }
-    }
+    const remotos = await remotePreferences;
+    if (remotos) salvos = { ...locais, ...remotos };
     const iniciais = { ...padrao, ...salvos, genero: salvos?.genero || padrao.genero };
     preferenciasSalvas.current = iniciais;
     setFiltros(iniciais);
     setFiltrosDraft(iniciais);
+    setPreferenciasProntas(true);
     await carregar(iniciais, perfil, "Descobrir");
   }
 
@@ -477,6 +486,7 @@ export default function Feed() {
   }
 
   async function mudarModo(novoModo: typeof modo) {
+    const request = ++modoRequest.current;
     let next = { ...filtros };
 
     if (novoModo === "Descobrir") {
@@ -485,9 +495,8 @@ export default function Feed() {
       setFiltrosDraft(next);
     } else if (novoModo === "Perto de você") {
       try {
-        const permission = await Location.requestForegroundPermissionsAsync();
-        if (!permission.granted) throw new Error('Permita a localização ou escolha um destino nos filtros.');
-        const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const { coords } = await currentLocation();
+        if (request !== modoRequest.current) return;
         next = selectDestination(next, { destino: 'Minha localização', latitude: coords.latitude, longitude: coords.longitude });
       } catch (error: any) { Alert.alert('Localização', error.message); return; }
       setFiltros(next);
@@ -502,48 +511,90 @@ export default function Feed() {
     await carregar(next, meuPerfil, novoModo);
   }
 
+  async function consultarDestino(query: string) {
+    const result = await api.get('/busca/destinos', { headers: await authHeader(), params: { q: query.trim() }, timeout: 10000 });
+    return (result.data?.data || []) as SearchDestination[];
+  }
   async function buscarDestino() {
     if (!destinoBusca.trim() || localizandoDestino) return;
+    const request = ++destinationRequest.current, session = filtroSession.current;
     setLocalizandoDestino(true);
     setErroFiltros("");
     try {
-      const result = await api.get('/busca/destinos', { headers: await authHeader(), params: { q: destinoBusca.trim() } });
-      const locais = result.data?.data || [];
+      const locais = await consultarDestino(destinoBusca);
+      if (request !== destinationRequest.current || session !== filtroSession.current) return;
       setDestinos(locais);
       if (!locais.length) setErroFiltros("Destino não encontrado. Informe cidade e país.");
-    } catch (error: any) {
-      setErroFiltros(error?.response?.data?.erro || "Não foi possível buscar o destino. Tente novamente ou escolha no mapa.");
-    } finally {
-      setLocalizandoDestino(false);
-    }
+    } catch {
+      if (request === destinationRequest.current && session === filtroSession.current) setErroFiltros("Não foi possível buscar o destino. Tente novamente ou escolha no mapa.");
+    } finally { setLocalizandoDestino(false); }
   }
 
   function escolherDestino(place: SearchDestination) {
+    ++destinationRequest.current;
+    setDestinoBusca("");
+    setMapFocus(old => old + 1);
     setFiltrosDraft(old => selectDestination(old, place));
     setDestinos([]);
     setErroFiltros('');
   }
 
   async function usarLocalAtual() {
+    if (consultaLocalAtual.current) return;
+    consultaLocalAtual.current = true;
+    const session = filtroSession.current;
+    const request = ++destinationRequest.current;
+    setLocalizandoAtual(true);
+    setErroFiltros('');
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (!permission.granted) throw new Error('Permita a localização ou escolha uma cidade no mapa.');
-      const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      escolherDestino({ destino: 'Minha localização', latitude: coords.latitude, longitude: coords.longitude });
-    } catch (error: any) { setErroFiltros(error.message || 'Localização indisponível.'); }
+      const { coords } = await currentLocation();
+      if (filtrosAbertosRef.current && session === filtroSession.current && request === destinationRequest.current) {
+        escolherDestino({ destino: 'Minha localização', latitude: coords.latitude, longitude: coords.longitude });
+        setMapaAberto(true);
+      }
+    } catch (error: any) { if (filtrosAbertosRef.current && session === filtroSession.current && request === destinationRequest.current) setErroFiltros(error.message || 'Localização indisponível.'); }
+    finally { consultaLocalAtual.current = false; setLocalizandoAtual(false); }
+  }
+
+  function fecharFiltros() {
+    ++filtroSession.current;
+    ++destinationRequest.current;
+    filtrosAbertosRef.current = false;
+    setFiltrosAbertos(false);
   }
 
   function abrirFiltros() {
+    ++filtroSession.current;
     setErroFiltros("");
     setDestinos([]);
     setDestinoBusca("");
     setMapaAberto(false);
     setFiltrosDraft({ ...filtros });
+    filtrosAbertosRef.current = true;
     setFiltrosAbertos(true);
   }
 
   async function aplicarFiltros() {
-    const next = { ...filtrosDraft };
+    if (salvandoFiltros || !preferenciasProntas) return;
+    const session = filtroSession.current;
+    const request = ++destinationRequest.current;
+    let next = { ...filtrosDraft };
+    setSalvandoFiltros(true);
+    try {
+      if (destinoBusca.trim()) {
+        const locais = await consultarDestino(destinoBusca);
+        if (session !== filtroSession.current || request !== destinationRequest.current) return;
+        if (locais.length !== 1) {
+          setDestinos(locais);
+          setErroFiltros(locais.length ? "Escolha o destino correto na lista antes de salvar." : "Destino não encontrado. Informe cidade e país.");
+          return;
+        }
+        next = selectDestination(next, locais[0]);
+        setFiltrosDraft(next);
+        setDestinoBusca("");
+        setMapFocus(old => old + 1);
+      }
+
     if (next.latitude != null && next.longitude != null) next.destinosRecentes = recentDestinations(next.destinosRecentes || [], { destino: next.destino || 'Destino no mapa', latitude: next.latitude, longitude: next.longitude, raioKm: next.raioKm || 50 });
     if (next.idadeMin < 18 || next.idadeMax > 99 || next.idadeMin > next.idadeMax) {
       setErroFiltros("Informe um intervalo de idade entre 18 e 99 anos.");
@@ -556,10 +607,14 @@ export default function Feed() {
       setErroFiltros("Não foi possível salvar as preferências.");
       return;
     }
+    if (session !== filtroSession.current || request !== destinationRequest.current) return;
     preferenciasSalvas.current = next;
     setFiltros(next);
-    setFiltrosAbertos(false);
+    fecharFiltros();
     await carregar(next, meuPerfil, modo);
+    } catch {
+      if (session === filtroSession.current) setErroFiltros("Não foi possível localizar o destino. Tente novamente ou escolha no mapa.");
+    } finally { setSalvandoFiltros(false); }
   }
 
   async function limparFiltros() {
@@ -575,7 +630,7 @@ export default function Feed() {
     setFiltros(next);
     setFiltrosDraft(next);
     setModo("Descobrir");
-    setFiltrosAbertos(false);
+    fecharFiltros();
     await carregar(next, meuPerfil, "Descobrir");
   }
 
@@ -615,7 +670,7 @@ export default function Feed() {
 
   const cardOnline = !!usuario && (previewAtivo || onlineIds.has(String(usuario.id)));
 
-  if (loading) {
+  if (loading && !filtrosAbertos) {
     return (
       <LuxuryScreen>
         <StatusBar style="light" />
@@ -646,6 +701,9 @@ export default function Feed() {
               ? "Assim que alguém ficar online, aparecerá aqui para você."
               : "Ajuste seus filtros ou atualize para descobrir novas conexões."}
           </Text>
+          <Pressable style={styles.emptyButton} onPress={abrirFiltros}>
+            <Text style={styles.emptyButtonText}>Ajustar filtros</Text>
+          </Pressable>
           <Pressable style={styles.emptyButton} onPress={buscarNovamente}>
             <Text style={styles.emptyButtonText}>Buscar novamente</Text>
             <Icon name={ICONS.chevron} size={24} color="#F1C95F" style={styles.emptyArrowIcon} />
@@ -773,22 +831,23 @@ export default function Feed() {
         visible={filtrosAbertos}
         transparent
         animationType="slide"
-        onRequestClose={() => setFiltrosAbertos(false)}
+        onRequestClose={fecharFiltros}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setFiltrosAbertos(false)}>
-          <Pressable style={styles.filterSheet} onPress={() => {}}>
+        <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={fecharFiltros} accessibilityLabel="Fechar filtros" />
+          <View style={styles.filterSheet}>
             <View style={styles.sheetHandle} />
             <View style={styles.sheetHeader}>
               <View>
                 <Text style={styles.filterSheetEyebrow}>DESCOBRIR</Text>
                 <Text style={styles.filterSheetTitle}>Preferências de busca</Text>
               </View>
-              <Pressable style={styles.sheetClose} onPress={() => setFiltrosAbertos(false)}>
+              <Pressable style={styles.sheetClose} onPress={fecharFiltros}>
                 <Icon name={ICONS.close} size={21} color="#D8D0CB" />
               </Pressable>
             </View>
 
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={styles.sheetScroll}>
+            {!preferenciasProntas ? <View style={{ padding: 30 }}><ActivityIndicator color="#E7B84C" /><Text style={{ color: "#CCC", textAlign: "center", marginTop: 12 }}>Carregando preferências...</Text></View> : <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={styles.sheetScroll}>
               {([["q", "Nome ou bio"], ["cidade", "Cidade"], ["estado", "Estado (UF)"]] as const).map(([campo, label]) => (
                 <View key={campo}>
                   <Text style={styles.filterGroupLabel}>{label}</Text>
@@ -803,7 +862,7 @@ export default function Feed() {
               ))}
               {<>
               <Text style={styles.filterGroupLabel}>BUSCAR EM OUTRO DESTINO</Text>
-              <TextInput accessibilityLabel="Cidade e país do destino" placeholder="Ex.: Zurique, Suíça" placeholderTextColor="#999" style={styles.filterInput} value={destinoBusca} onChangeText={setDestinoBusca} />
+              <TextInput accessibilityLabel="Cidade e país do destino" placeholder="Ex.: Zurique, Suíça" placeholderTextColor="#999" style={styles.filterInput} value={destinoBusca} onSubmitEditing={() => void buscarDestino()} onChangeText={value => { ++destinationRequest.current; setDestinoBusca(value); setDestinos([]); }} />
               <Pressable accessibilityRole="button" disabled={localizandoDestino || !destinoBusca.trim()} onPress={buscarDestino} style={styles.optionChip}>
                 <Text style={styles.optionChipText}>{localizandoDestino ? "Buscando..." : "Buscar destino"}</Text>
               </Pressable>
@@ -813,10 +872,10 @@ export default function Feed() {
                 </Pressable>
               ))}
               <View style={styles.optionRow}>
-                <Pressable accessibilityRole="button" style={styles.optionChip} onPress={() => setMapaAberto(old => !old)}><Text style={styles.optionChipText}>{mapaAberto ? 'Ocultar mapa' : 'Escolher no mapa'}</Text></Pressable>
-                <Pressable accessibilityRole="button" style={styles.optionChip} onPress={usarLocalAtual}><Text style={styles.optionChipText}>Minha localização</Text></Pressable>
+                <Pressable accessibilityRole="button" style={styles.optionChip} onPress={() => { setMapaAberto(old => !old); setMapFocus(old => old + 1); }}><Text style={styles.optionChipText}>{mapaAberto ? 'Ocultar mapa' : 'Escolher no mapa'}</Text></Pressable>
+                <Pressable accessibilityRole="button" style={styles.optionChip} disabled={localizandoAtual} accessibilityState={{ busy: localizandoAtual }} onPress={usarLocalAtual}><Text style={styles.optionChipText}>{localizandoAtual ? 'Localizando...' : 'Minha localização'}</Text></Pressable>
               </View>
-              {mapaAberto && <DestinationMap latitude={filtrosDraft.latitude ?? undefined} longitude={filtrosDraft.longitude ?? undefined} raioKm={filtrosDraft.raioKm ?? 50} onSelect={(latitude, longitude) => escolherDestino({ latitude, longitude, destino: `Destino no mapa (${latitude.toFixed(2)}, ${longitude.toFixed(2)})` })} />}
+              <View style={mapaAberto ? undefined : { height: 0, overflow: "hidden" }} pointerEvents={mapaAberto ? "auto" : "none"} accessibilityElementsHidden={!mapaAberto} importantForAccessibility={mapaAberto ? "auto" : "no-hide-descendants"}><DestinationMap focusKey={mapFocus} latitude={filtrosDraft.latitude ?? undefined} longitude={filtrosDraft.longitude ?? undefined} raioKm={filtrosDraft.raioKm ?? 50} onSelect={(latitude, longitude) => escolherDestino({ latitude, longitude, destino: `Destino no mapa (${latitude.toFixed(2)}, ${longitude.toFixed(2)})` })} /></View>
               {!!filtrosDraft.destinosRecentes?.length && <Text style={styles.filterGroupLabel}>DESTINOS RECENTES</Text>}
               {filtrosDraft.destinosRecentes?.map(place => <Pressable key={`${place.latitude},${place.longitude}`} accessibilityRole="button" style={styles.optionChip} onPress={() => escolherDestino(place)}><Text style={styles.optionChipText}>{place.destino} · {place.raioKm || 50} km</Text></Pressable>)}
               {filtrosDraft.latitude != null ? <View>
@@ -835,7 +894,7 @@ export default function Feed() {
                   <Pressable
                     key={item}
                     onPress={() => {
-                      setFiltrosAbertos(false);
+                      fecharFiltros();
                       mudarModo(item);
                     }}
                     style={[styles.optionChip, modo === item && styles.optionChipActive]}
@@ -851,7 +910,7 @@ export default function Feed() {
                 {[
                   ["cidade", "Minha cidade"],
                   ["estado", "Meu estado"],
-                  ["qualquer", "Qualquer lugar"],
+                  ["qualquer", "Global"],
                 ].map(([value, label]) => (
                   <Pressable
                     key={value}
@@ -943,7 +1002,7 @@ export default function Feed() {
                   </Pressable>
                 ))}
               </View>
-            </ScrollView>
+            </ScrollView>}
 
             {erroFiltros ? <Text accessibilityRole="alert" style={styles.filterError}>{erroFiltros}</Text> : null}
             <View style={styles.sheetActions}>
@@ -951,13 +1010,13 @@ export default function Feed() {
                 <Icon name={ICONS.reset} size={20} color="#DDB059" />
                 <Text style={styles.resetButtonText}>Limpar</Text>
               </Pressable>
-              <Pressable style={styles.applyFiltersButton} onPress={aplicarFiltros}>
-                <Text style={styles.applyFiltersText}>Salvar filtros</Text>
+              <Pressable disabled={salvandoFiltros || !preferenciasProntas || localizandoAtual || localizandoDestino} style={styles.applyFiltersButton} onPress={aplicarFiltros}>
+                <Text style={styles.applyFiltersText}>{salvandoFiltros ? "Salvando..." : "Salvar filtros"}</Text>
                 <Icon name={ICONS.check} size={20} color="#FFF" />
               </Pressable>
             </View>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
 
       <DPBottomNav />

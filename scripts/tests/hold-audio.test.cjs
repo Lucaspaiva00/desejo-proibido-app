@@ -72,3 +72,15 @@ test('toques repetidos não criam dois gravadores; cronômetro formata minutos',
   assert.equal(calls.record, 1);
   assert.equal(formatRecordingTime(0), '0:00'); assert.equal(formatRecordingTime(65000), '1:05');
 });
+test('status nativo atrasado não descarta áudio que já tem tempo de captura', async () => {
+  let clock = 1000;
+  const f = fixture({ duration: () => 0, now: () => clock });
+  await f.control.press('chat'); clock += 2400; await f.control.release();
+  assert.deepEqual(f.calls.sent, [['chat', 'file:///recording.m4a', 2]]);
+});
+test('tempo pedindo permissão não conta como áudio gravado', async () => {
+  let clock = 0; const permission = deferred();
+  const f = fixture({ permission: () => permission.promise, duration: () => 0, now: () => clock });
+  const pending = f.control.press('chat'); clock = 20000; permission.resolve(true); await pending;
+  clock += 100; await f.control.release(); assert.equal(f.calls.sent.length, 0);
+});

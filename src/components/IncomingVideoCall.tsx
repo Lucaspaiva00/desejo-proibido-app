@@ -31,7 +31,7 @@ export function IncomingVideoCall() {
   }, [path]);
   return <Modal visible={!!incoming} transparent animationType="fade" onRequestClose={() => { if (incoming) void videoApi.reject(incoming.sessaoId).catch(() => {}); setIncoming(null); }}>
     <View style={styles.backdrop}><View style={styles.card}>
-      <Text style={styles.title}>Videochamada recebida</Text><Text style={styles.name}>{incoming?.de?.nome || 'Usuário'}</Text>
+      <Text style={styles.title}>Chamada privada recebida</Text><Text style={styles.name}>{incoming?.de?.nome || 'Usuário'}</Text>
       <View style={styles.actions}>
         <Pressable accessibilityRole="button" style={[styles.button, styles.reject]} onPress={() => { void videoApi.reject(incoming.sessaoId).catch(() => {}); setIncoming(null); }}><Text style={styles.label}>Recusar</Text></Pressable>
         <Pressable accessibilityRole="button" style={[styles.button, styles.accept]} onPress={() => {
