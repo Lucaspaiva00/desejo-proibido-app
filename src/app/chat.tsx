@@ -1,3 +1,4 @@
+import { PhotoViewer } from "../components/ui/photo-viewer";
 import { ActionDialog } from "../components/ui/action-dialog";
 import { chatMessageText, isPrivateCallMessage } from "../services/privateCall";
 import {
@@ -83,6 +84,13 @@ function formatTime(value?: string | Date | null) {
 export default function Chat() {
   const params = useLocalSearchParams<{ conversaId?: string }>();
   const conversaIdParam = params.conversaId ? String(params.conversaId) : "";
+  const [fotoAberta, setFotoAberta] = useState("");
+  const [compraFoto, setCompraFoto] = useState<any>(null);
+  const comprando = useRef(false);
+  const [processandoFoto, setProcessandoFoto] = useState(false);
+  useEffect(() => { setFotoAberta(""); setCompraFoto(null); }, [conversaIdParam]);
+  const [dicaAudio, setDicaAudio] = useState("");
+  const [tempoAudio, setTempoAudio] = useState(0);
   const gravador = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const estadoGravador = useAudioRecorderState(gravador, 200);
   const [preparandoAudio, setPreparandoAudio] = useState(false);
@@ -274,7 +282,7 @@ export default function Chat() {
   }
 
   async function carregarMensagens(conversaId: string, silent = false) {
-    if (consultaEmAndamento.current === conversaId) return;
+    if (silent && consultaEmAndamento.current === conversaId) return;
     consultaEmAndamento.current = conversaId;
     const consulta = ++ultimaConsulta.current;
     try {
@@ -390,10 +398,13 @@ export default function Chat() {
   }
 
   async function desbloquearAnexo(item: any) {
-    if (!item?.id) return;
-
+    if (!item?.id || comprando.current) return;
+    comprando.current = true;
+    setProcessandoFoto(true);
     try {
       await desbloquearMidia(item.id);
+      setCompraFoto(null);
+      if (conversaAtualId.current !== conversaIdParam) return;
       await carregarMensagens(conversaIdParam);
       await carregarStatus(conversaIdParam);
     } catch (error: any) {
@@ -401,6 +412,9 @@ export default function Chat() {
         "Não foi possível desbloquear",
         error?.response?.data?.erro || "Confira seu saldo de créditos."
       );
+    } finally {
+      comprando.current = false;
+      setProcessandoFoto(false);
     }
   }
 
@@ -547,9 +561,23 @@ export default function Chat() {
     } finally { setBloqueando(false); }
   }
 
+  useEffect(() => {
+    if (!gravando) return;
+    const inicio = Date.now();
+    const timer = setInterval(() => setTempoAudio(Date.now() - inicio), 200);
+    return () => clearInterval(timer);
+  }, [gravando]);
+
   function audioController() {
     if (!controleAudio.current) controleAudio.current = createHoldAudio({
-      permission: async () => (await AudioModule.requestRecordingPermissionsAsync()).granted,
+      permission: async () => {
+        if ((await AudioModule.getRecordingPermissionsAsync()).granted) return true;
+        const permission = await AudioModule.requestRecordingPermissionsAsync();
+        if (permission.granted && conversaEmFoco.current) {
+          setDicaAudio("Microfone liberado. Segure novamente para gravar.");
+        }
+        return permission.granted;
+      },
       mode: async (recording) => { await setAudioModeAsync({ allowsRecording: recording, playsInSilentMode: true }); },
       prepare: () => gravador.prepareToRecordAsync(),
       record: () => gravador.record(),
@@ -567,6 +595,10 @@ export default function Chat() {
         await Promise.all([carregarMensagens(id), carregarStatus(id)]);
       },
       state: (phase) => {
+        if (phase === "recording" || phase === "preparing") {
+          setTempoAudio(0);
+          setDicaAudio("");
+        }
         setPreparandoAudio(phase === "preparing");
         setGravando(phase === "recording");
         setEnviandoAudio(phase === "sending" || phase === "canceling");
@@ -795,11 +827,13 @@ export default function Chat() {
           }
 
           if (item.tipo === "FOTO") {
-            const photoUri = item.mediaUrl || item.thumbUrl;
+            const photoUri = item.locked ? null : item.mediaUrl || item.thumbUrl;
 
             return (
               <Pressable
-                onPress={() => item.locked && desbloquearAnexo(item)}
+                accessibilityRole="button"
+                accessibilityLabel={item.locked ? "Desbloquear foto" : "Ampliar foto"}
+                onPress={() => item.locked ? setCompraFoto(item) : photoUri && setFotoAberta(photoUri)}
                 style={[
                   styles.photoMessage,
                   minha ? styles.alignMine : styles.alignOther,
@@ -937,7 +971,7 @@ export default function Chat() {
               value={texto}
               onChangeText={setTexto}
               editable={chatLiberado && !gravando && !preparandoAudio && !enviandoAudio}
-              placeholder={editandoId ? "Editando mensagem..." : "Digite uma mensagem..."}
+              placeholder={editandoId ? "Editando mensagem..." : dicaAudio || "Digite uma mensagem..."}
               placeholderTextColor="#77716D"
               style={[styles.input, (gravando || preparandoAudio || enviandoAudio) && { display: "none" }]}
               submitBehavior="submit"
@@ -947,7 +981,7 @@ export default function Chat() {
             {gravando || preparandoAudio || enviandoAudio ? (
               <View pointerEvents="none" style={styles.recordingBar} accessibilityLiveRegion="polite">
                 <Text style={styles.recordingDot}>●</Text>
-                <Text style={styles.recordingTime}>{preparandoAudio ? "0:00" : formatRecordingTime(estadoGravador.durationMillis)}</Text>
+                <Text style={styles.recordingTime}>{preparandoAudio ? "0:00" : formatRecordingTime(Math.max(tempoAudio, estadoGravador.durationMillis || 0))}</Text>
                 <Text numberOfLines={1} style={styles.recordingHint}>{preparandoAudio ? "Preparando..." : enviandoAudio ? "Finalizando..." : "‹ Deslize para cancelar"}</Text>
               </View>
             ) : null}
@@ -969,7 +1003,10 @@ export default function Chat() {
               onResponderMove={(event) => {
                 if (event.nativeEvent.pageX - inicioToqueAudio.current <= -55) void controleAudio.current?.cancel();
               }}
-              onResponderRelease={() => { void controleAudio.current?.release(); }}
+              onResponderRelease={() => {
+                if (controleAudio.current?.phase === "preparing") setDicaAudio("Segure até iniciar a gravação.");
+                void controleAudio.current?.release();
+              }}
               onResponderTerminate={() => { void controleAudio.current?.cancel(); }}
               onResponderTerminationRequest={() => false}
               onAccessibilityTap={() => {
@@ -1091,6 +1128,13 @@ export default function Chat() {
           </View> : null}
         </KeyboardAvoidingView>
       </Modal>
+      {!!fotoAberta && <PhotoViewer uri={fotoAberta} close={() => setFotoAberta("")} />}
+      <ActionDialog visible={!!compraFoto} title="Desbloquear foto"
+        description={`Usar ${compraFoto?.custoMoedas ?? 0} créditos para ver esta foto? Seu saldo é de ${saldoCreditos} créditos.`}
+        busy={processandoFoto} onClose={()=>setCompraFoto(null)} actions={[
+          {label:"Desbloquear", onPress:()=>void desbloquearAnexo(compraFoto)},
+          {label:"Cancelar", onPress:()=>setCompraFoto(null)}
+        ]} />
       <ActionDialog visible={!!bloqueioId} title="Bloquear usuário" description="Deseja bloquear esta pessoa?" busy={bloqueando} onClose={() => setBloqueioId("")} actions={[
         { label: "Bloquear", destructive: true, onPress: () => void executarBloqueio() },
         { label: "Cancelar", onPress: () => setBloqueioId("") },

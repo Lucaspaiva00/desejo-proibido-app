@@ -177,6 +177,7 @@ export default function Feed() {
   const [localizandoDestino, setLocalizandoDestino] = useState(false);
   const [destinos, setDestinos] = useState<SearchDestination[]>([]);
   const [mapaAberto, setMapaAberto] = useState(false);
+  const gpsSelecionado = !mapaAberto && filtrosDraft.destino === "Minha localização";
   const [mapFocus, setMapFocus] = useState(0);
   const destinationRequest = useRef(0);
   const [salvandoFiltros, setSalvandoFiltros] = useState(false);
@@ -523,6 +524,10 @@ export default function Feed() {
     try {
       const locais = await consultarDestino(destinoBusca);
       if (request !== destinationRequest.current || session !== filtroSession.current) return;
+      if (locais.length === 1) {
+        escolherDestino(locais[0]);
+        return;
+      }
       setDestinos(locais);
       if (!locais.length) setErroFiltros("Destino não encontrado. Informe cidade e país.");
     } catch {
@@ -534,6 +539,7 @@ export default function Feed() {
     ++destinationRequest.current;
     setDestinoBusca("");
     setMapFocus(old => old + 1);
+    setMapaAberto(place.destino !== "Minha localização");
     setFiltrosDraft(old => selectDestination(old, place));
     setDestinos([]);
     setErroFiltros('');
@@ -550,7 +556,7 @@ export default function Feed() {
       const { coords } = await currentLocation();
       if (filtrosAbertosRef.current && session === filtroSession.current && request === destinationRequest.current) {
         escolherDestino({ destino: 'Minha localização', latitude: coords.latitude, longitude: coords.longitude });
-        setMapaAberto(true);
+
       }
     } catch (error: any) { if (filtrosAbertosRef.current && session === filtroSession.current && request === destinationRequest.current) setErroFiltros(error.message || 'Localização indisponível.'); }
     finally { consultaLocalAtual.current = false; setLocalizandoAtual(false); }
@@ -568,7 +574,7 @@ export default function Feed() {
     setErroFiltros("");
     setDestinos([]);
     setDestinoBusca("");
-    setMapaAberto(false);
+    setMapaAberto(filtros.latitude != null && filtros.destino !== "Minha localização");
     setFiltrosDraft({ ...filtros });
     filtrosAbertosRef.current = true;
     setFiltrosAbertos(true);
@@ -872,8 +878,20 @@ export default function Feed() {
                 </Pressable>
               ))}
               <View style={styles.optionRow}>
-                <Pressable accessibilityRole="button" style={styles.optionChip} onPress={() => { setMapaAberto(old => !old); setMapFocus(old => old + 1); }}><Text style={styles.optionChipText}>{mapaAberto ? 'Ocultar mapa' : 'Escolher no mapa'}</Text></Pressable>
-                <Pressable accessibilityRole="button" style={styles.optionChip} disabled={localizandoAtual} accessibilityState={{ busy: localizandoAtual }} onPress={usarLocalAtual}><Text style={styles.optionChipText}>{localizandoAtual ? 'Localizando...' : 'Minha localização'}</Text></Pressable>
+                <Pressable accessibilityRole="button" accessibilityState={{selected:mapaAberto}}
+                  style={[styles.optionChip, mapaAberto && styles.locationActive]}
+                  onPress={() => {
+                    ++destinationRequest.current;
+                    setMapaAberto(old => !old);
+                    setMapFocus(old => old + 1);
+                    setErroFiltros("");
+                  }}>
+                  <Text style={[styles.optionChipText, mapaAberto && styles.optionChipTextActive]}>{mapaAberto ? 'Ocultar mapa' : 'Escolher no mapa'}</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" style={[styles.optionChip, gpsSelecionado && styles.locationActive]}
+                  disabled={localizandoAtual} accessibilityState={{ busy: localizandoAtual, selected:gpsSelecionado }} onPress={usarLocalAtual}>
+                  <Text style={[styles.optionChipText, gpsSelecionado && styles.optionChipTextActive]}>{localizandoAtual ? 'Localizando...' : 'Minha localização'}</Text>
+                </Pressable>
               </View>
               <View style={mapaAberto ? undefined : { height: 0, overflow: "hidden" }} pointerEvents={mapaAberto ? "auto" : "none"} accessibilityElementsHidden={!mapaAberto} importantForAccessibility={mapaAberto ? "auto" : "no-hide-descendants"}><DestinationMap focusKey={mapFocus} latitude={filtrosDraft.latitude ?? undefined} longitude={filtrosDraft.longitude ?? undefined} raioKm={filtrosDraft.raioKm ?? 50} onSelect={(latitude, longitude) => escolherDestino({ latitude, longitude, destino: `Destino no mapa (${latitude.toFixed(2)}, ${longitude.toFixed(2)})` })} /></View>
               {!!filtrosDraft.destinosRecentes?.length && <Text style={styles.filterGroupLabel}>DESTINOS RECENTES</Text>}
@@ -1279,6 +1297,7 @@ const styles = StyleSheet.create({
     minHeight: 38, borderRadius: 19, borderWidth: 1, borderColor: "rgba(221,176,89,0.24)",
     backgroundColor: "#0B0B0B", paddingHorizontal: 13, alignItems: "center", justifyContent: "center",
   },
+  locationActive: { backgroundColor:"#C31329", borderColor:"#F34651" },
   optionChipActive: {
     backgroundColor: "rgba(145,0,24,0.72)", borderColor: "#E8BC58",
     shadowColor: "#E51D32", shadowOpacity: 0.22, shadowRadius: 5,

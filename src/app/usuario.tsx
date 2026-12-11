@@ -27,7 +27,7 @@ export default function Usuario() {
   const [loading, setLoading] = useState(true);
   const [aba, setAba] = useState<Aba>("CONTEUDO");
 
-  const [menu, setMenu] = useState<"" | "opcoes" | "bloquear" | "retirar">("");
+  const [menu, setMenu] = useState<"" | "opcoes" | "bloquear" | "retirar" | "enviada" | "retirada">("");
   const [ocupado, setOcupado] = useState(false);
   async function agir(acao: "curtir" | "retirar" | "bloquear") {
     if (!perfilId || ocupado) return;
@@ -37,7 +37,7 @@ export default function Usuario() {
       await (acao === "bloquear" ? bloquearUsuario(alvo) : acao === "retirar" ? retirarCurtida(alvo) : curtirUsuario(alvo));
       setMenu("");
       if (acao === "bloquear") router.back();
-      else Alert.alert("Perfil", acao === "retirar" ? "Curtida retirada." : "Curtida enviada.");
+      else setMenu(acao === "retirar" ? "retirada" : "enviada");
     } catch (error: any) { Alert.alert("Não foi possível concluir", error?.response?.data?.erro || "Tente novamente."); }
     finally { setOcupado(false); }
   }
@@ -180,9 +180,9 @@ export default function Usuario() {
           )}
         </ScrollView>
       </SafeAreaView>
-      <ActionDialog visible={!!menu} title={menu === "opcoes" ? "Opções do perfil" : menu === "bloquear" ? "Bloquear usuário" : "Retirar curtida"}
+      <ActionDialog visible={!!menu} title={menu === "enviada" ? "Curtida enviada" : menu === "retirada" ? "Curtida retirada" : menu === "opcoes" ? "Opções do perfil" : menu === "bloquear" ? "Bloquear usuário" : "Retirar curtida"}
         description={menu === "bloquear" ? "Deseja bloquear esta pessoa?" : menu === "retirar" ? "Deseja retirar sua curtida? As mensagens existentes serão preservadas." : undefined}
-        busy={ocupado} onClose={() => setMenu("")} actions={menu === "opcoes" ? [
+        busy={ocupado} onClose={() => setMenu("")} actions={menu === "enviada" || menu === "retirada" ? [{label:"Fechar", onPress:()=>setMenu("")}] : menu === "opcoes" ? [
           { label: "Curtir perfil", onPress: () => void agir("curtir") },
           { label: "Retirar curtida", onPress: () => setMenu("retirar") },
           { label: "Bloquear usuário", destructive: true, onPress: () => setMenu("bloquear") },

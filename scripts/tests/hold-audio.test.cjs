@@ -84,3 +84,10 @@ test('tempo pedindo permissão não conta como áudio gravado', async () => {
   const pending = f.control.press('chat'); clock = 20000; permission.resolve(true); await pending;
   clock += 100; await f.control.release(); assert.equal(f.calls.sent.length, 0);
 });
+test('arquivo nativo continua disponível para envio quando stop limpa a URI', async () => {
+  let file = 'file:///native.m4a';
+  const f = fixture({uri:()=>file,stop:async()=>{file=null;}});
+  await f.control.press('chat');
+  await f.control.release();
+  assert.deepEqual(f.calls.sent,[['chat','file:///native.m4a',2]]);
+});

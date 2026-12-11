@@ -1,3 +1,4 @@
+import { PhotoViewer } from "../components/ui/photo-viewer";
 import * as ImagePicker from "expo-image-picker";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
@@ -351,6 +352,7 @@ function PhotoCard({
   large?: boolean;
   onMenu: () => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
   return (
     <View
       style={[
@@ -359,11 +361,14 @@ function PhotoCard({
         principal && styles.photoCardPrincipal,
       ]}
     >
+      {expanded && <PhotoViewer uri={item.url} close={() => setExpanded(false)} />}
+      <Pressable style={styles.photo} accessibilityRole="button" accessibilityLabel="Ampliar foto" onPress={()=>setExpanded(true)}>
       <Image
         source={{ uri: item.url }}
         resizeMode="contain"
         style={styles.photo}
       />
+      </Pressable>
 
       <View style={styles.photoControls}>
         <Pressable

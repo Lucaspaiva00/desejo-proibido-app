@@ -38,6 +38,10 @@ test('destino digitado é resolvido ao salvar; GPS e mapa alternam sem desmontar
  const initialMap=map();
  await press('Escolher no mapa');await press('Minha localização');
  assert.equal(map().props.latitude,-12.9);assert.equal(map(),initialMap);
+ const selected = label=>view.root.findAllByType('Pressable').find(n=>n.findAllByType('Text').some(t=>t.children.includes(label))).props.accessibilityState.selected;
+ assert.equal(selected('Minha localização'),true);
+ await press('Escolher no mapa');assert.equal(selected('Ocultar mapa'),true);
+ assert.equal(selected('Minha localização'),false);
  await press('Ocultar mapa');await press('Escolher no mapa');assert.equal(map(),initialMap);
  await Renderer.act(async()=>input().props.onChangeText('Zurique'));
  await press('Salvar filtros');assert.equal(queries.at(-1),'Zurique');assert.equal(saves[0].latitude,47.37);assert.equal(saves[0].destino,'Zurique, Suíça');

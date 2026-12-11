@@ -16,6 +16,7 @@ test('menu de foto preserva seleção, confirmação de exclusão e troca de pri
     if(name==='expo-symbols')return {SymbolView:'SymbolView'};
     if(name.endsWith('/dp-bottom-nav'))return {DPBottomNav:'DPBottomNav'};
     if(name.endsWith('/dp-luxury'))return {LuxuryScreen:'LuxuryScreen',AppHeader:'AppHeader'};
+    if(name.endsWith('/photo-viewer')) return {PhotoViewer:'PhotoViewer'};
     if(name.endsWith('/dp-theme'))return {DP:{colors:{gold:'gold'}}};
     if(name.endsWith('/api'))return {api};
     if(name.endsWith('/auth'))return {obterToken:async()=>'test'};
@@ -28,6 +29,9 @@ test('menu de foto preserva seleção, confirmação de exclusão e troca de pri
     assert.ok(node,text); await Renderer.act(async()=>node.props.onPress());
   };
   const open = async index => Renderer.act(async()=>view.root.findAllByType('Pressable').filter(n=>n.props.accessibilityLabel==='Opções da foto')[index].props.onPress());
+  await Renderer.act(async()=>view.root.findAllByType('Pressable').find(n=>n.props.accessibilityLabel==='Ampliar foto').props.onPress());
+  assert.equal(view.root.findByType('PhotoViewer').props.uri,'one');
+  await Renderer.act(async()=>view.root.findByType('PhotoViewer').props.close());
   await open(1); assert.equal(view.root.findByType('Modal').props.visible,true);
   await pressText('Remover foto'); assert.equal(writes.length,0);
   await pressText('Cancelar'); assert.equal(writes.length,0);

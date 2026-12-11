@@ -1,3 +1,4 @@
+import { ActionDialog } from "../components/ui/action-dialog";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
@@ -26,6 +27,7 @@ import {
 const SERIF = Platform.select({ ios: "Georgia", android: "serif", default: "serif" });
 
 export default function Login() {
+  const [erroLogin, setErroLogin] = useState("");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [loading, setLoading] = useState(false);
@@ -79,12 +81,10 @@ export default function Login() {
       await salvarToken(data.token);
       router.replace("/feed");
     } catch (error: any) {
-      Alert.alert(
-        "Não foi possível entrar",
-        error?.response?.data?.erro ||
-          error?.response?.data?.mensagem ||
-          "Confira seus dados e tente novamente."
-      );
+      const message = error?.response?.data?.erro || error?.response?.data?.mensagem;
+      setErroLogin(/credenciais inv|senha incorreta/i.test(message || "")
+        ? "E-mail ou senha incorretos. Confira os dados e tente novamente."
+        : message || "Confira sua conexão e tente novamente.");
     } finally {
       setLoading(false);
     }
@@ -93,6 +93,8 @@ export default function Login() {
   return (
     <View style={styles.root}>
       <StatusBar hidden />
+      <ActionDialog visible={!!erroLogin} title="Não foi possível entrar" description={erroLogin}
+        onClose={() => setErroLogin("")} actions={[{label:"Tentar novamente", onPress:()=>setErroLogin("")}]} />
 
       <View pointerEvents="none" style={styles.background}>
         <View style={styles.redGlowTop} />
