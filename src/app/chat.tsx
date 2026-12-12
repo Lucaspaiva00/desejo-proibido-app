@@ -55,7 +55,7 @@ import {
   statusConversa,
 } from "../services/chat";
 import { enviarPresente, listarPresentes } from "../services/presentes";
-import { uploadAudioCloudinary, uploadFotoCloudinary } from "../services/upload";
+import { appendSentAudio, uploadAudioCloudinary, uploadFotoCloudinary } from "../services/upload";
 import { obterToken } from "../storage/auth";
 
 const ChatKeyboardAvoidingView =
@@ -117,6 +117,7 @@ export default function Chat() {
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60, minimumViewTime: 500 }).current;
   const envioCreditosOcupado = useRef(false);
   const [gravando, setGravando] = useState(false);
+  const [cancelandoAudio, setCancelandoAudio] = useState(false);
   const [enviandoAudio, setEnviandoAudio] = useState(false);
   const [dialogo, setDialogo] = useState<"opcoes" | "creditos" | "atalhos" | "presentes" | null>(null);
   const [quantidadeCreditos, setQuantidadeCreditos] = useState("");
@@ -591,8 +592,12 @@ export default function Chat() {
       },
       send: async (id, uri, duration) => {
         const mediaPath = await uploadAudioCloudinary(uri);
-        await enviarAudio(id, mediaPath, duration);
-        await Promise.all([carregarMensagens(id), carregarStatus(id)]);
+        const sent = await enviarAudio(id, mediaPath, duration);
+        if (conversaAtualId.current !== id || !conversaEmFoco.current) return;
+        setMensagens(rows => appendSentAudio(rows, sent, id, mediaPath));
+        // Refresh in the background after the server acknowledges the send.
+        void carregarMensagens(id);
+        void carregarStatus(id);
       },
       state: (phase) => {
         if (phase === "recording" || phase === "preparing") {
@@ -601,6 +606,7 @@ export default function Chat() {
         }
         setPreparandoAudio(phase === "preparing");
         setGravando(phase === "recording");
+        setCancelandoAudio(phase === "canceling");
         setEnviandoAudio(phase === "sending" || phase === "canceling");
       },
       error: (error: any) => Alert.alert("Não foi possível gravar ou enviar", error?.response?.data?.erro || error?.message || "Tente novamente."),
@@ -982,7 +988,7 @@ export default function Chat() {
               <View pointerEvents="none" style={styles.recordingBar} accessibilityLiveRegion="polite">
                 <Text style={styles.recordingDot}>●</Text>
                 <Text style={styles.recordingTime}>{preparandoAudio ? "0:00" : formatRecordingTime(Math.max(tempoAudio, estadoGravador.durationMillis || 0))}</Text>
-                <Text numberOfLines={1} style={styles.recordingHint}>{preparandoAudio ? "Preparando..." : enviandoAudio ? "Finalizando..." : "‹ Deslize para cancelar"}</Text>
+                <Text numberOfLines={1} style={styles.recordingHint}>{preparandoAudio ? "Preparando..." : cancelandoAudio ? "Cancelando..." : enviandoAudio ? "Enviando áudio..." : "‹ Deslize para cancelar"}</Text>
               </View>
             ) : null}
           </View>
@@ -1158,7 +1164,7 @@ function AudioMessage({ uri }: { uri: string }) {
         }
       }}
     >
-      <Text style={styles.bubbleText}>{status.playing ? "Pausar áudio" : "Reproduzir áudio"}</Text>
+      <Text style={styles.bubbleText}>{status.isBuffering ? "Carregando áudio..." : status.playing ? "Pausar áudio" : "Reproduzir áudio"}</Text>
     </Pressable>
   );
 }
