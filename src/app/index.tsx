@@ -1,3 +1,4 @@
+import { LockHeart } from "../components/ui/dp-luxury";
 import { ActionDialog } from "../components/ui/action-dialog";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -119,7 +120,7 @@ export default function Login() {
             contentContainerStyle={styles.scrollContent}
           >
             <View style={styles.brand}>
-              <HeartLockMark />
+              <LockHeart size={70} />
               <Text style={styles.brandText}>Desejo Proibido</Text>
             </View>
 
@@ -233,18 +234,6 @@ export default function Login() {
   );
 }
 
-function HeartLockMark() {
-  return (
-    <View style={styles.logoWrap}>
-      <View style={styles.logoShackle}>
-        <View style={styles.logoShackleInner} />
-      </View>
-      <Text style={styles.logoHeart}>♡</Text>
-      <View style={styles.logoKeyHead} />
-      <View style={styles.logoKeyStem} />
-    </View>
-  );
-}
 
 function EnvelopeIcon() {
   return (
@@ -394,64 +383,6 @@ const styles = StyleSheet.create({
     textShadowRadius: 7,
   },
 
-  logoWrap: {
-    width: 70,
-    height: 70,
-    position: "relative",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  logoShackle: {
-    position: "absolute",
-    top: 2,
-    left: 24,
-    width: 24,
-    height: 24,
-    borderWidth: 3,
-    borderBottomWidth: 0,
-    borderColor: "#E8BE65",
-    borderTopLeftRadius: 13,
-    borderTopRightRadius: 13,
-  },
-  logoShackleInner: {
-    position: "absolute",
-    left: 4,
-    right: 4,
-    top: 4,
-    bottom: 0,
-    borderTopLeftRadius: 8,
-    borderTopRightRadius: 8,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: "rgba(255,230,163,0.65)",
-  },
-  logoHeart: {
-    position: "absolute",
-    top: 10,
-    color: "#EFC969",
-    fontSize: 61,
-    lineHeight: 63,
-    fontWeight: "300",
-    textShadowColor: "rgba(236,190,89,0.25)",
-    textShadowRadius: 6,
-  },
-  logoKeyHead: {
-    position: "absolute",
-    top: 31,
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: "#F20B39",
-  },
-  logoKeyStem: {
-    position: "absolute",
-    top: 38,
-    width: 4,
-    height: 14,
-    borderBottomLeftRadius: 2,
-    borderBottomRightRadius: 2,
-    backgroundColor: "#F20B39",
-  },
 
   hero: {
     marginTop: 51,
