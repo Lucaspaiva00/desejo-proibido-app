@@ -281,7 +281,7 @@ function DrawerContent(props: any) {
               <View style={styles.sectionLine} />
             </View>
 
-            {section.items.map((item) => {
+            {section.items.filter(item => Platform.OS === "web" || item.route !== "creditos").map((item) => {
               if (item.route === "criadora" && !perfilFeminino) return null;
               const active = activeRoute === item.route;
 
@@ -480,7 +480,7 @@ export default function Layout() {
       <Drawer.Screen name="fotos" options={{ title: "Fotos" }} />
       <Drawer.Screen name="carteira" options={{ title: "Carteira" }} />
       <Drawer.Screen name="enviar-creditos" options={{ title: "Enviar créditos" }} />
-      <Drawer.Screen name="creditos" options={{ title: "Comprar créditos" }} />
+      <Drawer.Screen name="creditos" options={{ title: Platform.OS === "web" ? "Comprar créditos" : "Carteira", drawerItemStyle: { display: "none" } }} />
       <Drawer.Screen name="criadora" options={{ title: "Área da Criadora" }} />
       <Drawer.Screen name="suporte" options={{ title: "Suporte" }} />
       <Drawer.Screen name="bloqueados" options={{ title: "Bloqueados" }} />

@@ -166,14 +166,14 @@ export default function Chat() {
             <Text style={styles.creditBalance}>
               {saldoCreditos.toLocaleString("pt-BR")}
             </Text>
-            <Pressable
+            {Platform.OS === "web" && (<Pressable
               accessibilityRole="button"
               accessibilityLabel="Comprar créditos"
               onPress={() => router.push("/creditos")}
               style={styles.creditPlus}
             >
               <Text style={styles.creditPlusText}>+</Text>
-            </Pressable>
+            </Pressable>)}
           </View>
         </View>
       ),
@@ -1093,10 +1093,10 @@ export default function Chat() {
                 onPress={() => { setDialogo(null); void abrirVideochamada(); }}
               />
               <Tool
-                label="Comprar créditos"
+                label={Platform.OS === "web" ? "Comprar créditos" : "Carteira"}
                 color="#087D52"
                 icon={{ ios: "wallet.bifold.fill", android: "wallet", web: "wallet" }}
-                onPress={() => { setDialogo(null); router.push("/creditos"); }}
+                onPress={() => { setDialogo(null); router.push(Platform.OS === "web" ? "/creditos" : "/carteira"); }}
               />
             </View>
           </View> : dialogo === "opcoes" ? <View style={styles.dialog}>

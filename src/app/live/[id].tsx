@@ -323,7 +323,7 @@ export default function AssistirLiveScreen() {
         <View style={styles.balances}>
           <View style={styles.balance}><Text style={styles.balanceLabel}>Acesso</Text><Text style={styles.balanceValue}>Grátis</Text></View>
           <View style={styles.balance}><Text style={styles.balanceLabel}>Créditos</Text><Text style={styles.balanceValue}>{saldoCreditos == null ? "—" : saldoCreditos}</Text></View>
-          <TouchableOpacity style={styles.buyBalance} onPress={() => router.push("/creditos")}><Text style={styles.buyBalanceText}>Comprar</Text></TouchableOpacity>
+          {Platform.OS === "web" && (<TouchableOpacity style={styles.buyBalance} onPress={() => router.push("/creditos")}><Text style={styles.buyBalanceText}>Comprar</Text></TouchableOpacity>)}
         </View>
 
         {ranking?.metaCreditos ? (

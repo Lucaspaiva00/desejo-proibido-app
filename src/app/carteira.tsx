@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { SymbolView } from "expo-symbols";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -131,7 +132,7 @@ export default function Carteira() {
             <Text style={styles.updatedText}>Atualizado agora</Text>
           </View>
 
-          <Pressable
+          {Platform.OS === "web" && (<Pressable
             onPress={() => router.push("/creditos")}
             style={({ pressed }) => [
               styles.buyButton,
@@ -145,7 +146,7 @@ export default function Carteira() {
               tintColor="#F7D36B"
               style={styles.buyArrow}
             />
-          </Pressable>
+          </Pressable>)}
         </View>
 
         <View style={styles.minutesRow}>

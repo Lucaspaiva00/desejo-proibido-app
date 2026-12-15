@@ -425,10 +425,10 @@ export default function Feed() {
     if (saldo < 10) {
       Alert.alert(
         "Créditos insuficientes",
-        "Voltar para o perfil anterior custa 10 créditos. Adicione créditos para usar este recurso.",
+        "Voltar para o perfil anterior custa 10 créditos.",
         [
           { text: "Cancelar", style: "cancel" },
-          { text: "Comprar créditos", onPress: () => navigation.navigate("creditos") },
+          { text: "Ver saldo", onPress: () => navigation.navigate("carteira") },
         ]
       );
       return;
@@ -452,7 +452,7 @@ export default function Feed() {
           "Voltar para o perfil anterior custa 10 créditos.",
           [
             { text: "Cancelar", style: "cancel" },
-            { text: "Comprar créditos", onPress: () => navigation.navigate("creditos") },
+            { text: "Ver saldo", onPress: () => navigation.navigate("carteira") },
           ]
         );
         return;

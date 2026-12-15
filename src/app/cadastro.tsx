@@ -3,6 +3,7 @@ import { useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -16,6 +17,12 @@ import { DP_SERIF, Eyebrow, GoldButton, LuxuryBackground, LuxuryBrand } from "..
 import { DP } from "../constants/dp-theme";
 import { api } from "../services/api";
 import { removerToken } from "../storage/auth";
+
+function abrirDocumento(nome: "termos" | "privacidade") {
+  Linking.openURL(`https://desejoproibido.app/${nome}.html`).catch(() =>
+    Alert.alert("Não foi possível abrir o documento", "Confira sua conexão e tente novamente.")
+  );
+}
 
 export default function Cadastro() {
   const [email, setEmail] = useState("");
@@ -33,7 +40,7 @@ export default function Cadastro() {
     if (!mail) return Alert.alert("Atenção", "Informe seu e-mail.");
     if (senha.length < 6) return Alert.alert("Atenção", "A senha deve ter pelo menos 6 caracteres.");
     if (senha !== senha2) return Alert.alert("Atenção", "As senhas não conferem.");
-    if (!aceitouTermos) return Alert.alert("Atenção", "Você precisa aceitar os Termos e a Política de Privacidade.");
+    if (!aceitouTermos) return Alert.alert("Atenção", "Confirme que tem 18 anos ou mais e aceita os Termos e a Política de Privacidade.");
 
     try {
       setLoading(true);
@@ -146,14 +153,17 @@ export default function Cadastro() {
                 />
               </View>
 
-              <Pressable style={styles.terms} onPress={() => setAceitouTermos((value) => !value)}>
-                <View style={[styles.checkbox, aceitouTermos && styles.checkboxActive]}>
+              <View style={styles.terms}>
+                <Pressable accessibilityRole="checkbox" accessibilityLabel="Confirmar maioridade e aceitar termos e política"
+                  accessibilityState={{ checked: aceitouTermos }} hitSlop={8}
+                  onPress={() => setAceitouTermos(value => !value)}
+                  style={[styles.checkbox, aceitouTermos && styles.checkboxActive]}>
                   <Text style={styles.check}>{aceitouTermos ? "✓" : ""}</Text>
-                </View>
+                </Pressable>
                 <Text style={styles.termsText}>
-                  Eu li e aceito os <Text style={styles.termsLink}>Termos</Text> e a <Text style={styles.termsLink}>Política de Privacidade</Text>.
+                  Tenho 18 anos ou mais e aceito os <Text accessibilityRole="link" style={styles.termsLink} onPress={() => abrirDocumento("termos")}>Termos de Uso</Text> e a <Text accessibilityRole="link" style={styles.termsLink} onPress={() => abrirDocumento("privacidade")}>Política de Privacidade</Text>.
                 </Text>
-              </Pressable>
+              </View>
 
               {erroCadastro ? (
                 <View style={styles.errorBox}>

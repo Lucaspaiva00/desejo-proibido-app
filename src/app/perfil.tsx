@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { currentLocation } from "../services/currentLocation";
 import { SymbolView } from "expo-symbols";
 import { router, useFocusEffect } from "expo-router";
@@ -232,7 +233,7 @@ export default function Perfil() {
         </View>
 
         <Pressable
-          onPress={() => router.push("/creditos")}
+          onPress={() => router.push(Platform.OS === "web" ? "/creditos" : "/carteira")}
           style={({ pressed }) => [
             styles.creditBar,
             pressed && styles.pressed,
@@ -250,7 +251,7 @@ export default function Perfil() {
           </Text>
 
           <View style={styles.creditBuyRow}>
-            <Text style={styles.creditBuy}>Comprar</Text>
+            <Text style={styles.creditBuy}>{Platform.OS === "web" ? "Comprar" : "Carteira"}</Text>
             <SymbolView
               name={{ ios: "chevron.right", android: "chevron_right", web: "chevron_right" } as any}
               size={19}
