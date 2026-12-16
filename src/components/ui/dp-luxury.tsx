@@ -1,6 +1,6 @@
 import { useNavigation } from "expo-router";
 import type { ReactNode } from "react";
-import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { Image, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DP } from "../../constants/dp-theme";
 
@@ -20,16 +20,7 @@ export function LuxuryBackground() {
 }
 
 export function LockHeart({ size = 48 }: { size?: number }) {
-  const inner = Math.round(size * 0.72);
-  return (
-    <View style={[styles.lockWrap, { width: size, height: size }]}>
-      <View style={[styles.lockShackle, { width: size * 0.46, height: size * 0.34, borderRadius: size * 0.2, top: size * 0.02 }]} />
-      <View style={[styles.heartShell, { width: inner, height: inner, borderRadius: inner * 0.3, top: size * 0.24 }]}>
-        <Text style={[styles.heartGlyph, { fontSize: size * 0.58, lineHeight: size * 0.68 }]}>♡</Text>
-        <View style={[styles.keyHole, { width: size * 0.11, height: size * 0.22, borderRadius: size * 0.07 }]} />
-      </View>
-    </View>
-  );
+  return <Image source={require("../../../assets/images/lock.png")} resizeMode="contain" style={{ width: size, height: size }} />;
 }
 
 export function LuxuryBrand({
@@ -230,26 +221,6 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(233,185,73,0.18)",
     transform: [{ rotate: "-32deg" }],
   },
-  lockWrap: { position: "relative", alignItems: "center" },
-  lockShackle: {
-    position: "absolute",
-    borderWidth: 2,
-    borderBottomWidth: 0,
-    borderColor: DP.colors.goldBright,
-    backgroundColor: "transparent",
-  },
-  heartShell: {
-    position: "absolute",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  heartGlyph: {
-    color: DP.colors.goldBright,
-    fontWeight: "300",
-    textShadowColor: "rgba(233,185,73,0.35)",
-    textShadowRadius: 8,
-  },
-  keyHole: { position: "absolute", backgroundColor: DP.colors.primary, bottom: "25%" },
   brandRow: { flexDirection: "row", alignItems: "center", gap: 9 },
   brandCentered: { justifyContent: "center" },
   brandCopyCentered: { alignItems: "center" },

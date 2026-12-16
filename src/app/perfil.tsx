@@ -1,4 +1,5 @@
-import * as Location from "expo-location";
+import { Platform } from "react-native";
+import { currentLocation } from "../services/currentLocation";
 import { SymbolView } from "expo-symbols";
 import { router, useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -120,12 +121,7 @@ export default function Perfil() {
     try {
       const headers = await authHeader();
       if (ativa) {
-        const permissao = await Location.requestForegroundPermissionsAsync();
-        if (!permissao.granted) {
-          Alert.alert("Permissão necessária", "Permita a localização para calcular distâncias.");
-          return;
-        }
-        const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const { coords } = await currentLocation();
         await api.put("/perfil/localizacao", {
           latitude: Math.round(coords.latitude * 10) / 10,
           longitude: Math.round(coords.longitude * 10) / 10,
@@ -134,8 +130,8 @@ export default function Perfil() {
         await api.delete("/perfil/localizacao", { headers });
       }
       setLocalizacaoAtiva(ativa);
-    } catch {
-      Alert.alert("Localização indisponível", "Não foi possível atualizar sua localização.");
+    } catch (error: any) {
+      Alert.alert("Localização indisponível", error?.message || "Não foi possível atualizar sua localização.");
     } finally {
       setAlterandoLocalizacao(false);
     }
@@ -237,7 +233,7 @@ export default function Perfil() {
         </View>
 
         <Pressable
-          onPress={() => router.push("/creditos")}
+          onPress={() => router.push(Platform.OS === "web" ? "/creditos" : "/carteira")}
           style={({ pressed }) => [
             styles.creditBar,
             pressed && styles.pressed,
@@ -255,7 +251,7 @@ export default function Perfil() {
           </Text>
 
           <View style={styles.creditBuyRow}>
-            <Text style={styles.creditBuy}>Comprar</Text>
+            <Text style={styles.creditBuy}>{Platform.OS === "web" ? "Comprar" : "Carteira"}</Text>
             <SymbolView
               name={{ ios: "chevron.right", android: "chevron_right", web: "chevron_right" } as any}
               size={19}
@@ -404,7 +400,7 @@ export default function Perfil() {
             </View>
             <View style={styles.settingCopy}>
               <Text style={styles.settingTitle}>Distância aproximada</Text>
-              <Text style={styles.settingSubtitle}>Mostrar distância em km entre perfis que ativaram a localização</Text>
+              <Text style={styles.settingSubtitle}>{alterandoLocalizacao ? "Atualizando localização..." : "Mostrar distância em km entre perfis que ativaram a localização"}</Text>
             </View>
             <Switch accessibilityLabel="Distância aproximada" value={localizacaoAtiva}
               onValueChange={alterarLocalizacao} disabled={alterandoLocalizacao} />

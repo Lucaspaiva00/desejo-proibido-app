@@ -64,3 +64,34 @@ test('recusa e desconexão encerram captura, ignorando eventos de outras chamada
   await f.receive('call:declined'); assert.equal(f.calls.phases.at(-1), 'ended'); assert.equal(f.calls.ended.length, 0); assert.equal(f.calls.stopped, 2);
   const g = fixture(); await g.control.start('chat'); await g.receive('disconnect'); assert.equal(g.calls.phases.at(-1), 'ended'); assert.equal(g.calls.stopped, 2);
 });
+test('aceitar sem READY não envia oferta; sinal adiantado é preservado até a API responder', async (t) => {
+  const start = deferred(); const f = fixture({ api: { start: () => start.promise } });
+  t.after(() => f.control.end()); const pending = f.control.start('chat'); await tick();
+  await f.receive('call:ready'); // Unknown session is ignored.
+  start.resolve({ sessaoId: 'session', roomId: 'room' }); await pending;
+  await f.receive('call:accepted');
+  assert.equal(f.calls.emitted.filter(([e]) => e === 'call:offer').length, 0);
+  await f.receive('call:ready');
+  assert.equal(f.calls.emitted.filter(([e]) => e === 'call:offer').length, 1);
+});
+test('ICE nativo conectado confirma chamada uma vez mesmo antes de connectionState', async (t) => {
+  const f = fixture(); t.after(() => f.control.end()); await f.control.start('chat');
+  f.peer.iceConnectionState = 'completed'; f.peerEvents.get('iceconnectionstatechange')(); await tick();
+  assert.equal(f.calls.phases.at(-1), 'connected');
+  f.peer.connectionState = 'connected'; f.peerEvents.get('connectionstatechange')(); await tick();
+  assert.equal(f.calls.emitted.filter(([e]) => e === 'call:connected').length, 1);
+});
+test('desconexão transitória de ICE recupera sem desligar ou cobrar conexão duas vezes', async (t) => {
+  const f = fixture(); t.after(() => f.control.end()); await f.control.start('chat');
+  f.peer.connectionState = 'connected'; f.peerEvents.get('connectionstatechange')(); await tick();
+  f.peer.connectionState = 'disconnected'; f.peer.iceConnectionState = 'disconnected'; f.peerEvents.get('iceconnectionstatechange')();
+  assert.equal(f.calls.closed, 0);
+  f.peer.connectionState = 'connected'; f.peer.iceConnectionState = 'connected'; f.peerEvents.get('iceconnectionstatechange')(); await tick();
+  assert.equal(f.calls.closed, 0); assert.equal(f.calls.emitted.filter(([e]) => e === 'call:connected').length, 1);
+});
+test('falha de ICE encerra mesmo com connectionState ainda conectado', async () => {
+  const f = fixture(); await f.control.start('chat');
+  f.peer.connectionState = 'connected'; f.peer.iceConnectionState = 'failed';
+  f.peerEvents.get('iceconnectionstatechange')(); await tick();
+  assert.equal(f.calls.phases.at(-1), 'error'); assert.equal(f.calls.closed, 1);
+});

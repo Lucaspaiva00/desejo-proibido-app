@@ -6,6 +6,7 @@ type Dependencies = {
   record: () => void;
   stop: () => Promise<void>;
   duration: () => number;
+  now?: () => number;
   uri: () => string | null;
   active: (conversationId: string) => boolean;
   discard: (uri: string) => void;
@@ -20,9 +21,12 @@ export function createHoldAudio(deps: Dependencies) {
   let held = false;
   let canceled = false;
   let prepared = false;
+  let startedAt = 0;
+  let capturedUri: string | null = null;
+  const now = deps.now || Date.now;
   let conversationId = "";
   const state = (next: AudioPhase) => { phase = next; deps.state(next); };
-  const discard = () => { const uri = deps.uri(); if (uri) { try { deps.discard(uri); } catch {} } };
+  const discard = () => { const uri = deps.uri() || capturedUri; if (uri) { try { deps.discard(uri); } catch {} } };
   async function reset() {
     await deps.mode(false).catch(() => {});
     prepared = false;
@@ -32,6 +36,7 @@ export function createHoldAudio(deps: Dependencies) {
   async function press(id: string) {
     if (phase !== "idle" || !deps.active(id)) return;
     conversationId = id;
+    capturedUri = null;
     held = true;
     canceled = false;
     state("preparing");
@@ -45,6 +50,7 @@ export function createHoldAudio(deps: Dependencies) {
       prepared = true;
       if (!held || !deps.active(id)) return;
       deps.record();
+      startedAt = now();
       recordingStarted = true;
       state("recording");
     } catch (error) {
@@ -64,12 +70,18 @@ export function createHoldAudio(deps: Dependencies) {
     if (phase !== "recording") return;
     state(canceled ? "canceling" : "sending");
     try {
-      const duration = deps.duration();
+      // Native recorder status can lag behind the finger release. The elapsed
+      // capture time also works before the first native status update arrives.
+      const reported = Number(deps.duration());
+      const duration = Math.max(Number.isFinite(reported) ? reported : 0, now() - startedAt);
+      // Some native recorders clear the file reference on stop. Web creates it on stop.
+      capturedUri = deps.uri();
       await deps.stop();
       prepared = false;
       if (canceled || !deps.active(conversationId)) { discard(); return; }
-      const uri = deps.uri();
-      if (!uri || duration < 500) { discard(); throw new Error("Áudio muito curto. Segure o microfone por pelo menos meio segundo."); }
+      const uri = deps.uri() || capturedUri;
+      if (!uri) throw new Error("O microfone não gerou um arquivo. Tente gravar novamente.");
+      if (duration < 500) { discard(); throw new Error("Áudio muito curto. Segure o microfone por pelo menos meio segundo."); }
       await deps.send(conversationId, uri, Math.max(1, Math.round(duration / 1000)));
       discard();
     } catch (error) {

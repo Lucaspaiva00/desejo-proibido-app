@@ -1,7 +1,7 @@
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -45,16 +45,21 @@ export default function CriadoraScreen() {
   const [loading, setLoading] = useState(true);
   const [acao, setAcao] = useState(false);
   const [erro, setErro] = useState("");
+  const [acessoRestrito, setAcessoRestrito] = useState(false);
   const [valor, setValor] = useState("");
   const [pix, setPix] = useState("");
   const [pixType, setPixType] = useState<(typeof pixTypes)[number]>("CPF");
   const [mostrarSaque, setMostrarSaque] = useState(false);
   const [aba, setAba] = useState<"PENDENTES" | "DISPONIVEIS" | "SAQUES">("DISPONIVEIS");
 
+  const consultaEmCurso = useRef(false);
   const carregar = useCallback(async () => {
+    if (consultaEmCurso.current) return;
+    consultaEmCurso.current = true;
     try {
       setErro("");
       const s = await statusCriadora();
+      setAcessoRestrito(false);
       setStatus(s);
 
       if (s.creatorStatus !== "NAO_SOLICITADO" || s.elegivelParaSolicitar) {
@@ -72,8 +77,14 @@ export default function CriadoraScreen() {
       }
     } catch (e: any) {
       setStatus(null);
+      const data = e?.response?.data;
+      setAcessoRestrito(e?.response?.status === 403 && (
+        data?.code === "PERFIL_NAO_ELEGIVEL_PARA_CRIADORA" ||
+        data?.erro === "Área da Criadora disponível para perfis femininos maiores de 18 anos."
+      ));
       setErro(apiErrorMessage(e, "Não foi possível carregar a Área da Criadora."));
     } finally {
+      consultaEmCurso.current = false;
       setLoading(false);
     }
   }, []);
@@ -194,12 +205,13 @@ export default function CriadoraScreen() {
           <View style={styles.errorStateIcon}>
             <Text style={styles.errorStateIconText}>!</Text>
           </View>
-          <Text style={styles.errorStateTitle}>Área da Criadora indisponível</Text>
+          <Text style={styles.errorStateTitle}>{acessoRestrito ? "Área exclusiva para criadoras" : "Área da Criadora indisponível"}</Text>
           <Text style={styles.errorStateText}>
-            {erro || "Não foi possível carregar os dados agora."}
+            {acessoRestrito ? "Somente perfis femininos maiores de 18 anos podem acessar esta área. Para transmitir lives, a conta de criadora precisa estar aprovada." : erro || "Não foi possível carregar os dados agora."}
           </Text>
           <View style={styles.retryWrap}>
-            <GoldButton title="Tentar novamente" onPress={carregar} red />
+            <GoldButton title={acessoRestrito ? "Ver lives" : "Tentar novamente"}
+              onPress={acessoRestrito ? () => router.push("/lives") : carregar} red />
           </View>
         </View>
         <DPBottomNav />

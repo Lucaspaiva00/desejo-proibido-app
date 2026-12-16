@@ -35,3 +35,16 @@ test('rejeição de upload não é tratada como envio concluído', async () => {
   await assert.rejects(service.uploadAudioCloudinary('file:///audio.m4a'), /Upload rejeitado/);
   await assert.rejects(service.uploadFotoCloudinary('file:///photo.jpg'), /Upload rejeitado/);
 });
+
+test('áudio confirmado aparece sem aguardar o histórico e não duplica após sincronização', () => {
+  const { appendSentAudio } = uploadService('android');
+  const sent = { id:'m1', conversaId:'a', tipo:'AUDIO', mediaPath:'chat/audio.m4a' };
+  const rows = appendSentAudio([], sent, 'a', sent.mediaPath);
+  assert.equal(rows[0].audioUrl, 'https://res.cloudinary.com/dfdinbti3/video/upload/chat/audio.m4a');
+  assert.equal(rows[0].locked, false);
+  assert.equal(appendSentAudio(rows, sent, 'a', sent.mediaPath), rows);
+  assert.equal(appendSentAudio([], sent, 'b', sent.mediaPath).length, 0);
+  assert.equal(appendSentAudio([], undefined, 'a', sent.mediaPath).length, 0);
+  const locked = [{...sent,locked:true}];
+  assert.equal(appendSentAudio(locked, sent, 'a', sent.mediaPath)[0].locked,true);
+});

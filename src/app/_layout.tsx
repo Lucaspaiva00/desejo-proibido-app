@@ -64,6 +64,11 @@ const sections = [
         symbol: { ios: "wallet.bifold.fill", android: "account_balance_wallet", web: "account_balance_wallet" },
       },
       {
+        route: "enviar-creditos",
+        label: "Enviar créditos",
+        symbol: { ios: "gift.fill", android: "card_giftcard", web: "card_giftcard" },
+      },
+      {
         route: "creditos",
         label: "Comprar créditos",
         symbol: { ios: "creditcard.fill", android: "paid", web: "paid" },
@@ -276,7 +281,7 @@ function DrawerContent(props: any) {
               <View style={styles.sectionLine} />
             </View>
 
-            {section.items.map((item) => {
+            {section.items.filter(item => Platform.OS === "web" || item.route !== "creditos").map((item) => {
               if (item.route === "criadora" && !perfilFeminino) return null;
               const active = activeRoute === item.route;
 
@@ -474,7 +479,8 @@ export default function Layout() {
       <Drawer.Screen name="perfil" options={{ title: "Perfil" }} />
       <Drawer.Screen name="fotos" options={{ title: "Fotos" }} />
       <Drawer.Screen name="carteira" options={{ title: "Carteira" }} />
-      <Drawer.Screen name="creditos" options={{ title: "Comprar créditos" }} />
+      <Drawer.Screen name="enviar-creditos" options={{ title: "Enviar créditos" }} />
+      <Drawer.Screen name="creditos" options={{ title: Platform.OS === "web" ? "Comprar créditos" : "Carteira", drawerItemStyle: { display: "none" } }} />
       <Drawer.Screen name="criadora" options={{ title: "Área da Criadora" }} />
       <Drawer.Screen name="suporte" options={{ title: "Suporte" }} />
       <Drawer.Screen name="bloqueados" options={{ title: "Bloqueados" }} />
@@ -502,7 +508,7 @@ export default function Layout() {
         options={{
           drawerItemStyle: { display: "none" },
           headerShown: true,
-          title: "Videochamada",
+          title: "Chamada privada",
           headerStyle: { backgroundColor: "#050505" },
           headerTintColor: "#F2CD70",
           headerTitleStyle: { color: "#FFF", fontWeight: "800" },

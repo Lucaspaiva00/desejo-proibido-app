@@ -1,3 +1,5 @@
+import { LockHeart } from "../components/ui/dp-luxury";
+import { ActionDialog } from "../components/ui/action-dialog";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
@@ -26,6 +28,7 @@ import {
 const SERIF = Platform.select({ ios: "Georgia", android: "serif", default: "serif" });
 
 export default function Login() {
+  const [erroLogin, setErroLogin] = useState("");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [loading, setLoading] = useState(false);
@@ -79,12 +82,10 @@ export default function Login() {
       await salvarToken(data.token);
       router.replace("/feed");
     } catch (error: any) {
-      Alert.alert(
-        "Não foi possível entrar",
-        error?.response?.data?.erro ||
-          error?.response?.data?.mensagem ||
-          "Confira seus dados e tente novamente."
-      );
+      const message = error?.response?.data?.erro || error?.response?.data?.mensagem;
+      setErroLogin(/credenciais inv|senha incorreta/i.test(message || "")
+        ? "E-mail ou senha incorretos. Confira os dados e tente novamente."
+        : message || "Confira sua conexão e tente novamente.");
     } finally {
       setLoading(false);
     }
@@ -93,6 +94,8 @@ export default function Login() {
   return (
     <View style={styles.root}>
       <StatusBar hidden />
+      <ActionDialog visible={!!erroLogin} title="Não foi possível entrar" description={erroLogin}
+        onClose={() => setErroLogin("")} actions={[{label:"Tentar novamente", onPress:()=>setErroLogin("")}]} />
 
       <View pointerEvents="none" style={styles.background}>
         <View style={styles.redGlowTop} />
@@ -117,7 +120,7 @@ export default function Login() {
             contentContainerStyle={styles.scrollContent}
           >
             <View style={styles.brand}>
-              <HeartLockMark />
+              <LockHeart size={70} />
               <Text style={styles.brandText}>Desejo Proibido</Text>
             </View>
 
@@ -231,18 +234,6 @@ export default function Login() {
   );
 }
 
-function HeartLockMark() {
-  return (
-    <View style={styles.logoWrap}>
-      <View style={styles.logoShackle}>
-        <View style={styles.logoShackleInner} />
-      </View>
-      <Text style={styles.logoHeart}>♡</Text>
-      <View style={styles.logoKeyHead} />
-      <View style={styles.logoKeyStem} />
-    </View>
-  );
-}
 
 function EnvelopeIcon() {
   return (
@@ -392,64 +383,6 @@ const styles = StyleSheet.create({
     textShadowRadius: 7,
   },
 
-  logoWrap: {
-    width: 70,
-    height: 70,
-    position: "relative",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  logoShackle: {
-    position: "absolute",
-    top: 2,
-    left: 24,
-    width: 24,
-    height: 24,
-    borderWidth: 3,
-    borderBottomWidth: 0,
-    borderColor: "#E8BE65",
-    borderTopLeftRadius: 13,
-    borderTopRightRadius: 13,
-  },
-  logoShackleInner: {
-    position: "absolute",
-    left: 4,
-    right: 4,
-    top: 4,
-    bottom: 0,
-    borderTopLeftRadius: 8,
-    borderTopRightRadius: 8,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: "rgba(255,230,163,0.65)",
-  },
-  logoHeart: {
-    position: "absolute",
-    top: 10,
-    color: "#EFC969",
-    fontSize: 61,
-    lineHeight: 63,
-    fontWeight: "300",
-    textShadowColor: "rgba(236,190,89,0.25)",
-    textShadowRadius: 6,
-  },
-  logoKeyHead: {
-    position: "absolute",
-    top: 31,
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: "#F20B39",
-  },
-  logoKeyStem: {
-    position: "absolute",
-    top: 38,
-    width: 4,
-    height: 14,
-    borderBottomLeftRadius: 2,
-    borderBottomRightRadius: 2,
-    backgroundColor: "#F20B39",
-  },
 
   hero: {
     marginTop: 51,

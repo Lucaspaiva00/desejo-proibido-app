@@ -11,6 +11,8 @@ export function createVideoCall(deps: Dependencies) {
   let socket: any, peer: any, stream: any, sessionId = '', roomId = '', caller = false;
   let ended = false, starting = false, offered = false, remoteSet = false, connected = false;
   let iceQueue: any[] = [];
+  let flushingIce = false, receiverReady = false;
+  let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let statusTimer: ReturnType<typeof setInterval> | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const handlers = new Map<string, (...args: any[]) => void>();
@@ -27,6 +29,7 @@ export function createVideoCall(deps: Dependencies) {
   function cleanup() {
     if (statusTimer) clearInterval(statusTimer);
     if (deadline) clearTimeout(deadline);
+    if (disconnectTimer) clearTimeout(disconnectTimer);
     for (const [event, handler] of handlers) socket?.off(event, handler);
     handlers.clear();
     peer?.close(); peer = null;
@@ -44,11 +47,14 @@ export function createVideoCall(deps: Dependencies) {
     await end(message); deps.state('error', message);
   }
   async function flushIce() {
-    if (!remoteSet) return;
-    for (const candidate of iceQueue.splice(0)) await peer.addIceCandidate(deps.media.candidate(candidate));
+    if (!remoteSet || flushingIce || ended) return;
+    flushingIce = true;
+    try {
+      while (iceQueue.length && !ended) await peer.addIceCandidate(deps.media.candidate(iceQueue.shift()));
+    } finally { flushingIce = false; }
   }
   async function offer() {
-    if (!caller || offered || ended || !peer || !sessionId) return;
+    if (!caller || !receiverReady || offered || ended || !peer || !sessionId || !roomId) return;
     offered = true;
     try {
       deps.state('connecting');
@@ -75,16 +81,28 @@ export function createVideoCall(deps: Dependencies) {
       peer.addEventListener('icecandidate', (event: any) => {
         if (!ended && event.candidate && sessionId) emit('call:ice', { candidate: event.candidate }).catch(() => {});
       });
-      peer.addEventListener('connectionstatechange', () => {
-        if (ended) return;
-        if (peer.connectionState === 'connected') {
+      const connectionChanged = () => {
+        if (ended || !peer) return;
+        const status = peer.connectionState;
+        const iceStatus = peer.iceConnectionState;
+        if (status === 'failed' || iceStatus === 'failed') {
+          void fail(new Error('Não foi possível conectar o vídeo. Confira sua rede e tente novamente.'));
+          return;
+        }
+        if (status === 'connected' || ['connected', 'completed'].includes(iceStatus)) {
+          if (disconnectTimer) clearTimeout(disconnectTimer);
+          disconnectTimer = undefined;
+          if (connected) return;
           connected = true; if (deadline) clearTimeout(deadline);
-          emit('call:connected').then(() => deps.state('connected')).catch(fail);
-        } else if (peer.connectionState === 'failed') void fail(new Error('Não foi possível conectar o vídeo. Confira sua rede e tente novamente.'));
-        else if (peer.connectionState === 'disconnected') void end('A conexão da chamada foi interrompida.');
-      });
+          emit('call:connected').then(() => { if (!ended) deps.state('connected'); }).catch(fail);
+        } else if ((status === 'disconnected' || iceStatus === 'disconnected') && !disconnectTimer) {
+          disconnectTimer = setTimeout(() => { void end('A conexão da chamada foi interrompida.'); }, 10000);
+        }
+      };
+      peer.addEventListener('connectionstatechange', connectionChanged);
+      peer.addEventListener('iceconnectionstatechange', connectionChanged);
       listen('disconnect', () => { void end('Conexão interrompida. Tente ligar novamente.'); });
-      listen('call:ready', (p) => { if (matches(p)) void offer(); });
+      listen('call:ready', (p) => { if (matches(p)) { receiverReady = true; void offer(); } });
       listen('call:accepted', (p) => { if (matches(p)) { deps.state('connecting'); void join().catch(fail); } });
       listen('call:declined', (p) => { if (matches(p)) void end('Chamada recusada.', false); });
       listen('call:ended', (p) => { if (matches(p)) void end(p.motivo === 'SALDO_INSUFICIENTE' ? 'Chamada encerrada por saldo insuficiente.' : 'Chamada encerrada.', false); });
@@ -110,6 +128,7 @@ export function createVideoCall(deps: Dependencies) {
       if (ended) { await deps.api.end(sessionId).catch(() => {}); return; }
       deps.state(caller ? 'ringing' : 'connecting');
       await join();
+      if (receiverReady) await offer();
       deadline = setTimeout(() => { if (!connected) void end('A chamada não conectou. Tente novamente.'); }, 50000);
       let checking = false;
       statusTimer = setInterval(async () => {
